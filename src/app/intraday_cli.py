@@ -4,6 +4,7 @@ minutes: the opening-range breakout, gap-only (the 2% gap bought at 09:30, no br
 
 import dataclasses
 import os
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Callable, Dict, NamedTuple, Optional, Set
 
@@ -27,7 +28,7 @@ from src.data.intraday_bars import BarArchive, fetch_5m_bars, shared_download
 from src.data.market_context import MarketContextProvider
 from src.data.market_regime import RegimeProvider, with_regime
 from src.data.sectors import load_sectors
-from src.database import PaperPositionRecord, make_session_factory
+from src.database import DecisionRecord, PaperPositionRecord, make_session_factory
 from src.engine.costs import intraday_fees
 from src.intraday.calls import CALLS_CASH, CallsEngine
 from src.intraday.engine import IntradayEngine, run_together
@@ -254,6 +255,19 @@ def start_angel(settings, sessions, universe, notify) -> Optional[Angel]:
     return Angel(stream, no_trade_to_trade(context, is_trade_to_trade), tokens, is_trade_to_trade, breadth, in_play)
 
 
+def swing_candidates(sessions, days: int = 10) -> Set[str]:
+    """The stocks the swing bot analysed as possible buys in the last `days` days (its decisions), whose filings its AI reads."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    with sessions() as s:
+        return set(
+            s.scalars(
+                select(DecisionRecord.symbol)
+                .where(DecisionRecord.created_at >= since, DecisionRecord.candidate_source != "held")
+                .distinct()
+            )
+        )
+
+
 def swing_holdings(sessions) -> Set[str]:
     """The symbols the swing account holds now (its own database, read directly: no prices are needed)."""
     with sessions() as s:
@@ -293,6 +307,7 @@ def build_news_engine(settings, universe, bars, notify, live: bool, angel: Optio
         notify=notify,
         price_fn=angel.stream.last_price if angel else lambda symbol: None,
         held_fn=lambda: swing_holdings(swing_sessions),
+        candidates_fn=lambda: swing_candidates(swing_sessions),
     ).start()
     symbols = news_universe.symbols()
     return NewsEngine(

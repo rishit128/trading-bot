@@ -26,7 +26,7 @@ Each account has its own SQLite database on the shared `/data` volume: `trading.
 | `database` | SQLAlchemy models, session factory, additive migrations. | none |
 | `data` | Market data (Yahoo), indicators, the stock screener, company fundamentals, market context, intraday bars. | `engine`, `database` |
 | `llm` | The OpenRouter client: schema-enforced JSON, retries, model fallback, circuit breaker. Knows nothing about trading. | `engine` (the signal type) |
-| `agents` | The AI analyst (`TechnicalAgent`): prompts, schemas, the veto-only critic. | `engine`, `data`, `llm` |
+| `agents` | The price rule's verdict (`rule.py`) and the swing AI's filings check (`filings/`: evidence, prompt, schema, agent). | `engine`, `data`, `llm`, `database` |
 | `pipeline`, `workflow`, `results` | The swing cycle: three LangGraph graphs and the object that owns the safeguards around them. | `agents`, `data`, `engine`, `database` |
 | `intraday` | The intraday rules (pure numpy functions), position sizing, the 5-minute engine, the universe selector. | `engine`, `data`, `database` |
 | `learning` | Labelling decisions with what then happened; the weekly AI-vs-rule report. Reads the database only. | `control`, `engine`, `database` |
@@ -42,7 +42,7 @@ Each account has its own SQLite database on the shared `/data` volume: `trading.
 open_cycle  → read the account, record equity, apply the drawdown pause, check halts
 select      → the screener's best candidates plus every held position
 analyse     → for each stock, in parallel: fetch the snapshot; reuse this bar's earlier answer if there is one;
-              otherwise one AI call (+ the critic)                              [workflow.py, agents/]
+              otherwise the filings check (an AI call only if the stock has news)                              [workflow.py, agents/]
 decide      → one stock at a time, in a fixed order: the deterministic trend exit, else the combined agent
               signal → the RISK ENGINE sizes and approves or refuses → record the decision        [pipeline.py]
 execute     → place the approved paper order (cooldown, open-order and market-hours checks), record the order

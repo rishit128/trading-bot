@@ -37,7 +37,7 @@ class _AnalysisOnlyServices:
         return None
 
     def agent_context(self, symbol, snapshot):
-        return AgentContext(symbol, snapshot, market=lambda: None)
+        return AgentContext(symbol, snapshot)
 
 
 FAST_RETRY = RetryPolicy(

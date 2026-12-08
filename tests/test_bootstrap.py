@@ -74,16 +74,12 @@ def test_without_telegram_the_bot_still_builds_and_says_so(monkeypatch, capsys):
     assert "Telegram not configured" in capsys.readouterr().out
 
 
-def test_a_market_context_failure_means_no_context_not_a_failed_cycle(monkeypatch):
+def test_the_swing_bot_runs_the_filings_check_as_its_ai(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    from src.agents.filings.agent import FilingsAgent
 
-    class Broken:
-        def context(self, symbol, snapshot):
-            raise ConnectionError("yahoo down")
-
-    monkeypatch.setattr(bootstrap, "MarketContextProvider", Broken)
     pipeline = bootstrap.build_pipeline(live=False)
-    assert pipeline.market_context_fn(SimpleNamespace(symbol="AAA")) is None
+    assert [type(a) for a in pipeline.agents.values()] == [FilingsAgent]
 
 
 # -- the startup checks --------------------------------------------------------------------------------------------------------

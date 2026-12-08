@@ -6,7 +6,6 @@ them (with an n/a fallback when data is missing).
 import pandas as pd
 import pytest
 
-from src.agents.technical.prompts import cot_prompt
 from src.data.indicators import Snapshot, _bollinger, _volume_trend, build_snapshot, compute_adx, compute_atr
 
 
@@ -64,16 +63,11 @@ def test_helpers_return_none_for_thin_input():
     assert compute_adx(pd.Series([1.0] * 10), pd.Series([1.0] * 10), pd.Series([1.0] * 10)) is None
 
 
-def test_prompt_renders_rich_indicators_and_degrades_to_n_a():
+def test_rich_indicators_are_computed_and_left_empty_without_highs_and_lows():
     s = build_snapshot("X", bars([100.0 * (1 + 0.003 * i) for i in range(250)]))
-    p = cot_prompt(s)
-    assert "MACD histogram" in p and "Bollinger range" in p
-    assert "volume trend" in p and "ATR" in p and "ADX" in p
-    assert "n/a" not in p
-
+    assert None not in (s.macd_histogram, s.bb_position, s.volume_trend, s.atr, s.adx)
     plain = build_snapshot("X", ohclv_only([100.0 * (1 + 0.003 * i) for i in range(250)]))
-    p2 = cot_prompt(plain)
-    assert "ATR n/a | ADX n/a" in p2  # high/low-dependent values fall back to n/a
+    assert plain.atr is None and plain.adx is None  # high/low-dependent values are not guessed
 
 
 def test_build_snapshot_still_supports_close_and_volume_only_bars():

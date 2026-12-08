@@ -4,17 +4,15 @@ import dataclasses
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Dict, List, Mapping, Optional, Sequence, Set
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set
 
 from sqlalchemy import func, select
 
 from src.agents.base import Agent, AgentContext
 from src.config import Settings
 from src.data.angel_quotes import EntryContext
-from src.data.fundamentals import Fundamentals
 from src.data.house_calls import HouseCall, call_for, house_exit, open_sells, recently_ended, swing_buys
 from src.data.indicators import Snapshot
-from src.data.market_context import MarketContext
 from src.data.market_pulse import MAX_OPEN as MAX_PULSE_OPEN
 from src.data.market_pulse import HotStock, MarketPulse
 from src.data.market_pulse import summary as pulse_summary
@@ -58,7 +56,14 @@ def details_columns(details: Optional[SignalDetails]) -> dict:
         # the review: the untouched base confidence, what the critic did and why
         base_confidence=details.base_confidence,
         adjusted_signal_confidence=details.adjusted_signal_confidence,
-        adjustment_reason=details.adjustment_reason,
+        # what the review did: the analyst's critic (to swing-v7), or the filings check's block or rejected block (swing-v8)
+        adjustment_reason=(
+            f"filings check blocked: {details.block_category} ({details.block_evidence})"
+            if details.block_category
+            else f"filings check: block not accepted, {details.block_rejected}"
+            if details.block_rejected
+            else details.adjustment_reason
+        ),
         biggest_risk=reflection.biggest_risk if reflection else None,
         what_proves_us_wrong=reflection.what_proves_us_wrong if reflection else None,
         bias_check=json.dumps(reflection.bias_check) if reflection else None,
@@ -66,7 +71,7 @@ def details_columns(details: Optional[SignalDetails]) -> dict:
         # accountability: who answered and whether the call agreed with the mechanical filter
         raw_model=details.raw_model,
         rule_alignment=details.rule_alignment,
-        falsification=details.falsification,
+        falsification=details.falsification or details.block_quote,
     )
 
 
@@ -84,8 +89,6 @@ class TradingPipeline:
         notify: Optional[Callable[[str], object]] = None,
         universe_fn: Optional[Callable[[Portfolio], Sequence[str]]] = None,
         quote_fn: Optional[Callable[[str], float]] = None,
-        market_context_fn: Optional[Callable[[Snapshot], Optional[MarketContext]]] = None,
-        fundamentals_fn: Optional[Callable[[str], Optional[Fundamentals]]] = None,
         broker_label: str = "",
         house_calls_fn: Optional[Callable[[], List[HouseCall]]] = None,
         screen_verdict_fn: Optional[Callable[[str, float], str]] = None,
@@ -96,8 +99,13 @@ class TradingPipeline:
         if len(set(names)) != len(names):
             raise ValueError(f"agent names must be unique: {names}")
         self.settings = settings
+        # the swing AI's prompt, stamped on each decision and part of the key a call is remembered by
+        self._prompt_version = VERSIONS["prompt"]
         self.agents: Dict[str, Agent] = {a.name: a for a in agents}
         self.broker = broker
+        self.real_mirror: Any = (
+            None  # src.real.mirror.RealMirror when REAL_TRADING=on (set by bootstrap), synced after each cycle
+        )
         self.core = core_sleeve.parse(settings.core_sleeve)  # index ETFs held outside the stock logic (src.engine.core_sleeve)
         self.sessions = session_factory
         self.snapshot_fn = snapshot_fn
@@ -106,8 +114,6 @@ class TradingPipeline:
         self.control = control
         self.universe_fn = universe_fn
         self.quote_fn = quote_fn
-        self.market_context_fn = market_context_fn
-        self.fundamentals_fn = fundamentals_fn
         self.house_calls_fn = house_calls_fn  # the broker's research calls (src.data.house_calls); None = not wired
         self.screen_verdict_fn = screen_verdict_fn  # the screener's verdict on one stock (recorded for research-only ones)
         self.pulse = pulse  # today's surging sectors (src.data.market_pulse); None = not wired
@@ -151,7 +157,7 @@ class TradingPipeline:
                 .where(
                     DecisionRecord.symbol == symbol,
                     DecisionRecord.bar_date == snapshot.bar_date,
-                    DecisionRecord.prompt_version == VERSIONS["prompt"],
+                    DecisionRecord.prompt_version == self._prompt_version,
                     DecisionRecord.feature_version == VERSIONS["feature"],
                     DecisionRecord.signals_json.isnot(None),
                     self._house_matches(symbol),
@@ -167,17 +173,15 @@ class TradingPipeline:
             signals = {name: AgentSignal(**stored[name]) for name in self.agents}
         except (ValueError, TypeError, KeyError):  # an older row shape, or an agent added since: ask afresh
             return None
-        if any(sig.degraded for sig in signals.values()):
+        if any(sig.degraded or (sig.details is not None and sig.details.ai_failed) for sig in signals.values()):
             return None
         return dict(signals)
 
     def agent_context(self, symbol: str, snapshot: Snapshot) -> AgentContext:
-        """What an agent is given for one stock. Market and company data are lazy: only an agent that asks pays for them."""
+        """What an agent is given for one stock (the house call and the pulse are read only if the agent asks)."""
         return AgentContext(
             symbol,
             snapshot,
-            market=lambda: self.market_context_fn(snapshot) if self.market_context_fn else None,
-            company=lambda: self.fundamentals_fn(symbol) if self.fundamentals_fn else None,
             house=lambda: self.house_call(symbol),
             pulse=lambda: self._hot.get(symbol),
         )
@@ -335,15 +339,6 @@ class TradingPipeline:
             or trend_exit_decision(snapshot, held, self.settings.trend_exit, short)
             or combine_signals(signals, {n: a.role for n, a in self.agents.items()})
         )
-        if (  # RESEARCH_RULE_GATE: a stock only a broker research call listed needs the rule's BUY too
-            self.settings.research_rule_gate
-            and decision.action == Action.BUY
-            and self._sources.get(symbol) == "research"
-            and rule_verdict(snapshot.price, snapshot.ma50, snapshot.ma200, snapshot.rsi) != Action.BUY
-        ):
-            decision = dataclasses.replace(
-                decision, action=Action.HOLD, reasoning=f"research-call gate: rule says HOLD. AI said: {decision.reasoning}"
-            )
         price = self._quote(symbol, snapshot.price) if decision.action != Action.HOLD else snapshot.price
         risk = self.risk.evaluate(decision.action, decision.confidence, symbol, price, portfolio)
         decision_id = self._log_decision(symbol, snapshot, signals, decision, risk, price, universe_size=universe_size)
@@ -498,7 +493,7 @@ class TradingPipeline:
                 snapshot_json=json.dumps(dataclasses.asdict(snap)),
                 rule_action=rule_verdict(snap.price, snap.ma50, snap.ma200, snap.rsi),
                 **details_columns(tech.details if tech is not None else None),
-                prompt_version=VERSIONS["prompt"],
+                prompt_version=self._prompt_version,
                 feature_version=VERSIONS["feature"],
                 strategy_version=VERSIONS["strategy"],
                 decision_source=decision.source,
@@ -535,7 +530,9 @@ class TradingPipeline:
             return
         down = all(self._cycle_llm)
         if down and not self._llm_down:
-            self.notify("LLM UNAVAILABLE: every configured model failed; the bot is holding (no new trades) until it recovers.")
+            self.notify(
+                "LLM UNAVAILABLE: every configured model failed. Rule BUYs go ahead without the filings check until it recovers."
+            )
         elif not down and self._llm_down:
             self.notify("LLM recovered: trading signals are working again.")
         self._llm_down = down

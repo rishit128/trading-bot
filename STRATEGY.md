@@ -1883,3 +1883,37 @@ Full 2017-11..2026-11 (return / Sharpe / maxDD): base +99% / 0.48 / -53.6%; ATR2
 ATR4 +215% / 0.73 / -47.7%. Last 3 years: base +178% / 1.57 / -33.6%; ATR2.5 +115% / 1.22; ATR3 +91% / 1.02 / -40.2%;
 ATR4 +89% / 1.05 / -37.0%. ATR4's full-period lead is all in 2017-2023 and reverses in the recent market; no variant beats
 the base in both windows, so nothing changes.
+
+## The swing AI reviewed, and swing-v8 (2026-12-08, the owner's decision)
+How the AI was used to swing-v7 (src/agents/technical): for every candidate and holding, once a bar, an analyst call shown the
+chart numbers the rule had already used, the rule's verdict, 12-1 momentum, Yahoo company data, the Nifty/VIX/crude line, any
+broker call and the sector pulse; then a veto-only critic. Its answer (BUY/HOLD/SELL, confidence >= 0.60) decided buys; sizing
+was flat. Findings on 25 Sep - 7 Dec (one row per stock and bar):
+- It followed the rule on 503 of 524 rule BUYs of new stocks; it blocked 21 (4%), 19 of them through the critic, 20 under
+  nemotron-3-ultra (the model since 23 Nov). It added 14 stocks only a broker call had listed. Too few to judge (S2: 9 of 100).
+- Its company data was wrong for about 15% of stocks (Yahoo: negative quarterly sales, 0% promoter holding, missing quarters),
+  and blocks rested on it (HINDOILEXP four days running on "sales -60%", from a -Rs 206 crore quarter).
+- Asked the same prompt three more times, the analyst said BUY 3/3 on two of the three blocked stocks; HINDOILEXP and SGMART
+  flipped between answers.
+- Published work finds a language model useful on fresh company news (next-day returns, small stocks, bad news: Lopez-Lira and
+  Tang), not on multi-month stock selection under bias controls (FINSABER, arXiv 2505.07078). Our news account reads filings.
+
+swing-v8 (src/agents/filings): the price rule decides (the backtests' system). A rule BUY with no filing or broker call in 30
+days is bought without asking. Otherwise the AI reads them (filings as the news watcher stored and labelled them; it now also
+keeps the swing candidates' filings) and may answer BLOCK only with a reason from a fixed list (fraud/governance, regulator,
+promoter selling or pledge, a large profit fall, a broker SELL, a pending corporate event), citing an item and quoting it. The
+block stands only if the quote is in the item and a second ask repeats the reason. No AI adds, no AI sells, no chart or Yahoo
+numbers in the prompt; when the AI is down the rule's buys go ahead. The old AI's code was removed the same day (git history).
+
+Pre-declared tests (src/research/shadow.py, in the daily test tracker), from the first swing-v8 bar (2026-12-09):
+- S8: after 40 blocks, blocked stocks must trail the same bars' bought rule BUYs by >= 2% over 20 sessions (t >= 2 over the
+  dates), or the block becomes an alert only.
+- S9 (record only): after 100 good-news rule BUYs on 30 dates, they must beat the same bars' rule BUYs without good news by
+  >= 2% over 20 sessions (t >= 2, both halves positive) before buying them first is proposed.
+
+## Good-news footprint in price as a swing ranking (2026-12-08; `scripts/research_swing_news_jump.py`): FAIL
+The good-news lead (11 stocks) cannot be backtested on filings (none before 2026-10-21), so its price footprint was: a day in
+the last 20 with a 5% rise on 3x the median volume, those candidates bought first. Full 2017-2026: +210% / Sharpe 0.71 /
+-43.8% against +99% / 0.48 / -53.6%; last 3 years: -11% / -0.03 / -47.5% against +178% / 1.57 / -33.6%. Fails the gate (the
+recent market reverses it). The footprint was common (84 of 226 candidates a day lately), so it is not the same thing as a
+filing read as good news; S9 tests that one forward.

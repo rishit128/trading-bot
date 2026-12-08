@@ -20,6 +20,7 @@ from src.database.models import (
     PaperAccountRecord,
     PaperPositionRecord,
     PaperTradeRecord,
+    RealOrderRecord,
 )
 from src.database.session import make_session_factory
 
@@ -33,6 +34,7 @@ __all__ = [
     "HoldoutMark",
     "HouseCallEvent",
     "HouseCallRecord",
+    "RealOrderRecord",
     "IntradayBarRecord",
     "IntradaySignalRecord",
     "IntradayUniverseRecord",

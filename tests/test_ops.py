@@ -242,7 +242,7 @@ def test_replay_reproduces_a_stored_decision_from_stored_inputs(tmp_path):
     with sessions() as s:
         result = replay(s.scalar(select(DecisionRecord)))
     assert result.inputs.symbol == "AAPL" and result.inputs.ma200 == 95.0
-    assert "AAPL" in result.prompt and "RSI(14): 60.0" in result.prompt
+    assert result.prompt is None  # an analyst-era decision: its prompt is no longer rebuilt (removed 2026-12-08)
     assert set(result.signals) == {"technical", "sentiment"} and result.signals["sentiment"] is None
     assert (result.stored_action, result.recomputed_action, result.reproduced) == ("BUY", "BUY", True)
 

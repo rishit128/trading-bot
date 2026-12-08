@@ -428,3 +428,31 @@ class HouseCallEvent(Base):
     exit_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)  # UTC
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # the read that first showed this state
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # the latest read that still showed it
+
+
+class RealOrderRecord(Base):
+    """A REAL order sent to Angel One (src.real.mirror, swing account only): kept in its own database (real.db), never mixed with the paper accounts.
+    A row is written before the order is sent (status PENDING), so a crash between sending and recording cannot hide an
+    order, and updated with the broker's answer and the fill."""
+
+    __tablename__ = "real_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    tag: Mapped[str] = mapped_column(String(20), unique=True)  # our order tag, sent with the order (no double sends)
+    # swing (the mirror) | test (the manual test). Nullable so the startup check can add it to a real_orders table an older
+    # build created empty (every database gets every table).
+    source: Mapped[Optional[str]] = mapped_column(String(8), nullable=True, default="swing")
+    symbol: Mapped[str] = mapped_column(String(16), index=True)
+    side: Mapped[str] = mapped_column(String(4))  # BUY | SELL
+    product: Mapped[str] = mapped_column(String(12))  # DELIVERY | INTRADAY
+    qty: Mapped[int] = mapped_column(Integer)
+    limit_price: Mapped[float] = mapped_column(Float)
+    ltp_at_send: Mapped[float] = mapped_column(Float)
+    charges_estimate: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING")  # PENDING SENT FILLED PARTIAL REJECTED CANCELLED ERROR
+    broker_order_id: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    filled_qty: Mapped[int] = mapped_column(Integer, default=0)
+    fill_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # the broker's text (rejection reason and so on)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

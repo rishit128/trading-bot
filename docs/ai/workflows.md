@@ -6,14 +6,14 @@ Where the AI is used, where it is not, and how its failures are contained.
 
 | Use | Where | Output | Consumed by |
 | --- | --- | --- | --- |
-| **The analyst**: one informed call per stock per session (chart + 12-1 momentum + company fundamentals + market situation), then a **veto-only** critic | `agents/technical`, prompt `technical-v10` | `AdvancedSignal` → `AgentSignal` (BUY/SELL/HOLD, confidence, one-line reasoning, which of the rule's inputs it disagreed with and why) | `combine_signals` → the risk engine |
+| **The filings check** (swing-v8): for a rule BUY whose stock has filings or a broker call in the last 30 days, one call that may BLOCK the buy for a listed, quoted reason (checked in code, repeated once) | `agents/filings`, prompt `filings-v1` | `FilingsVerdict` → `AgentSignal` (the rule's BUY, or HOLD when blocked) | `combine_signals` → the risk engine |
+| Labelling exchange filings (event type, direction, key numbers) for the news account and the filings check | `news/watcher.py` | the `news_filings` rows | the news account, the filings check |
 | The portfolio note: a short plain-language note on your real holdings | `app/portfolio_agent.py` | one string | Telegram, **never an order** |
-| Nothing else. The intraday strategies use **no AI**. | | | |
+| Nothing else. The breakout, gap-only and broker-calls accounts use **no AI**. | | | |
 
-The analyst's job is narrow on purpose: follow the mechanical baseline (the trend rule) unless it can name a concrete, numbered
-company-level reason not to. A weak market alone is not a reason. This came from measuring the earlier design: the AI had
-rejected 77 of 116 rule BUYs with no difference in what then happened (STRATEGY.md, 2026-10-09). Whether the current design
-adds value is judged forward, by the weekly AI-vs-rule report on Telegram.
+The check's job is narrow on purpose: the earlier analyst designs (chart + Yahoo company data + market, with a critic; removed
+2026-12-08) blocked on bad data and changed their answers when asked again (STRATEGY.md, 2026-12-08). Whether the block adds
+value is judged forward by test S8 in the daily test tracker.
 
 ## The workflow (LangGraph)
 
@@ -21,7 +21,7 @@ Three small graphs in `workflow.py`, built from whatever agents are registered (
 
 ```
 cycle:     open_cycle → select_universe → [one parallel analysis per stock] → execute_cycle
-analysis:  fetch_data → (this bar already decided? → collect) | (agent_technical → collect)
+analysis:  fetch_data → (this bar already decided? → collect) | (agent_technical [the filings check] → collect)
 decision:  decide → (risk approved? → execute) | end
 ```
 
@@ -50,15 +50,16 @@ changes. If it is ever replaced by plain functions, `test_characterization` pins
 ## Safety rules (each enforced by tests)
 
 1. **The AI cannot bypass the risk engine.** Its output is one input to `combine_signals`; sizing and approval are plain code.
-2. **Invalid, missing, contradictory or low-confidence output → an explicit safe response.** Failure → a `degraded` HOLD with
-   confidence 0, never reused; a confidence below `MIN_CONFIDENCE` is refused by the risk engine.
-3. **A model failure cannot create an order.** A degraded signal cannot be BUY. If every model fails in a cycle, the bot says
-   `LLM UNAVAILABLE` and holds.
-4. **The critic can only lower**: it may turn a BUY into a HOLD; it never raises confidence, and a fixed humility discount is
-   recorded for audit only.
+2. **Invalid or missing output → the rule's call stands.** The AI can only turn a rule BUY into a HOLD, and only with a block
+   whose quote is in the cited filing, whose filing fits the reason, and which a second ask repeats; anything else is
+   recorded as a rejected block and the rule's BUY goes ahead.
+3. **A model cannot create an order.** It never adds a stock the rule did not pick and never sells. If every model fails in
+   a cycle, the bot says `LLM UNAVAILABLE` and buys on the rule alone until it recovers.
+4. **The check sees only what was published**: the stock's stored filings and the broker call, each with an id it must cite;
+   no chart, valuation or Yahoo company numbers.
 5. **Prompts, schemas and features are versioned** (`PROMPT_VERSION`, `FEATURE_VERSION`, `SCHEMA_VERSION` in `versions.py`) and
    stored with each decision; `test_prompt_versions` fingerprints every prompt, so changing wording without bumping the version
-   fails. `scripts/replay_decision.py` rebuilds the exact prompt a stored decision saw.
+   fails. `scripts/replay_decision.py` rebuilds the exact prompt a stored filings-check decision saw.
 6. **One answer per stock per bar**: the recorded decision is reused across cycles and restarts (a noisy model flipping
    HOLD → BUY on a repeated question once caused a buy on the flip).
 7. **Research agents cannot change live settings**: nothing under `research/`, `ops/` or `learning/` is imported by production

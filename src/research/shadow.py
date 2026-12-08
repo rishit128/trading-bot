@@ -8,7 +8,11 @@ days beats the costs that a same-day trade cannot (S4 is the test; the moves are
 beats its costs when the rule looks at how far the price has already moved. S6 asks whether a large rise in profit keeps paying for
 about three months, as an Indian study found. S7 asks whether the gap-and-go rule pays on the session after results, the one lead
 of the 8-year Angel One test (+0.35% a trade on 231, t 1.5). Prices are Angel One's bars, dates the exchange filings'
-own: no free history of either exists before 2026-10-21, so these run forward only."""
+own: no free history of either exists before 2026-10-21, so these run forward only.
+
+S8 and S9 (declared 2026-12-08, before swing-v8 made a single decision) judge swing-v8's AI. S8: do the stocks its filings check
+blocks do worse than the rule BUYs it let through? S9 (record only): do rule BUYs with a good-news filing in the 30 days before
+do better than those without, as the 11-stock lead suggested (+8.6% against +3.1% over 20 sessions)?"""
 
 import json
 import re
@@ -23,6 +27,8 @@ BAR = pd.Timedelta(minutes=5)
 SQUARE_OFF = "15:15"
 MIN_SIGNALS, MIN_DATES, T_GO = 100, 30, 2.0
 MIN_DISAGREEMENTS, AI_EDGE = 100, 0.01
+FILINGS_AI_FROM, MIN_BLOCKS, BLOCK_EDGE = "2026-12-09", 40, 0.02  # S8: the first swing-v8 bar; blocks; bought minus blocked
+MIN_NEWS_BUYS, MIN_NEWS_DATES, NEWS_EDGE = 100, 30, 0.02  # S9: rule BUYs with good news; their dates; with minus without
 HOLDS = (1, 3, 5)  # sessions after the entry session's close; S4 judges 5 only, so that one test is run, not three
 JUDGED_HOLD, MIN_RESULTS, T_RESULTS = 5, 100, 2.6
 COST_2X_PCT = COST_PCT + 0.10  # twice the slippage: 0.05% more a side
@@ -131,6 +137,60 @@ def ai_verdict(cells: pd.DataFrame) -> str:
     edge = stats(frame, "edge")
     passed = edge.mean >= AI_EDGE and edge.t >= T_GO
     return "PASS: the AI adds something" if passed else "FAIL: rule-only is as good; a candidate for dropping the AI from buys"
+
+
+def filings_cells(decisions: pd.DataFrame, outcomes: pd.DataFrame) -> pd.DataFrame:
+    """swing-v8's rule BUYs on new stocks (one per stock and bar, the last of the day) with their outcome, each marked
+    `blocked` (the filings check turned it into a HOLD) and `good_news` (a filing read as good news was shown), and
+    `excess`: its return less the mean of the same bar's rule BUYs that were bought (blocked) or that had no good news
+    (good_news). `decisions`: symbol, bar_date, candidate_source, strategy_version, signals_json; `outcomes`: symbol,
+    bar_date, gross_return."""
+    rows = []
+    for r in decisions.itertuples():
+        if r.strategy_version != "swing-v8" or (r.candidate_source or "") == "held" or not r.bar_date:
+            continue
+        try:
+            details = (json.loads(str(r.signals_json or "{}")).get("technical") or {}).get("details") or {}
+        except ValueError:
+            continue
+        rule_buy = details.get("tier") == "filings" or (details.get("tier") == "rule" and "evidence_json" in details)
+        if rule_buy:
+            rows.append((r.symbol, r.bar_date, bool(details.get("block_category")), bool(details.get("good_news_ids"))))
+    frame = pd.DataFrame(rows, columns=["symbol", "bar_date", "blocked", "good_news"])
+    frame = frame.drop_duplicates(["symbol", "bar_date"], keep="last").merge(outcomes, on=["symbol", "bar_date"])
+    frame["day"] = frame["bar_date"]
+    if frame.empty:
+        return frame.assign(block_excess=pd.Series(dtype=float), news_excess=pd.Series(dtype=float))
+    bought = frame[~frame["blocked"]].groupby("day")["gross_return"].mean()
+    plain = frame[~frame["blocked"] & ~frame["good_news"]].groupby("day")["gross_return"].mean()
+    frame["block_excess"] = frame["gross_return"] - frame["day"].map(bought)
+    frame["news_excess"] = frame["gross_return"] - frame["day"].map(plain)
+    return frame
+
+
+def block_verdict(cells: pd.DataFrame) -> str:
+    """S8's gate, fixed before any of its evidence: after MIN_BLOCKS blocks, the blocked stocks must trail the same bars'
+    bought rule BUYs by at least 2% over 20 sessions (t >= 2 over the dates). Otherwise the block becomes an alert only."""
+    blocked = cells[cells["blocked"]].dropna(subset=["block_excess"]) if len(cells) else cells
+    if len(blocked) < MIN_BLOCKS:
+        return f"RUNNING ({len(blocked)} of {MIN_BLOCKS} blocks)"
+    edge = stats(blocked.assign(edge=-blocked["block_excess"]), "edge")
+    if edge.mean >= BLOCK_EDGE and edge.t >= T_GO:
+        return "PASS: the filings check's blocks avoid losers; it keeps blocking"
+    return "FAIL: blocked stocks did not trail; the block should become an alert only"
+
+
+def news_rank_verdict(cells: pd.DataFrame) -> str:
+    """S9's gate (record only), fixed before any of its evidence: after MIN_NEWS_BUYS rule BUYs with good news on
+    MIN_NEWS_DATES dates, they must beat the same bars' rule BUYs without it by 2% over 20 sessions (t >= 2, both halves
+    above zero). A pass makes buying them first a candidate for the next swing version; until then it ranks nothing."""
+    news = cells[cells["good_news"] & ~cells["blocked"]].dropna(subset=["news_excess"]) if len(cells) else cells
+    s = stats(news, "news_excess")
+    if s.n < MIN_NEWS_BUYS or s.dates < MIN_NEWS_DATES:
+        return f"RUNNING ({s.n} of {MIN_NEWS_BUYS} good-news buys, {s.dates} of {MIN_NEWS_DATES} dates)"
+    if s.mean >= NEWS_EDGE and s.t >= T_GO and s.first_half > 0 and s.second_half > 0:
+        return "PASS: a candidate for buying good-news stocks first"
+    return "FAIL: good news does not add to the rule's picks"
 
 
 def unrecorded_entries(opened: Iterable[Tuple[str, str]], ordered: Iterable[Tuple[str, str]]) -> list:

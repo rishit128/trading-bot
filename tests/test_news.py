@@ -299,6 +299,13 @@ def test_a_swing_holding_is_read_and_its_material_news_warns_that_you_hold_it(tm
     assert any("material filing ⚠️ YOU HOLD THIS (swing account): HELD" in n for n in notes)
 
 
+def test_a_swing_candidates_filing_is_stored_and_labelled_but_not_announced(tmp_path):
+    llm = FakeLLM(label(profit_quarter=130, profit_year_ago=100, raw_model="m1"))
+    w, sessions, notes = watcher(tmp_path, [filing(symbol="CAND")], llm, universe=("AAA",))
+    w.candidates_fn = lambda: {"CAND"}
+    assert w.poll_once() == 1 and rows(sessions)[0].label_status == "LABELLED" and notes == []
+
+
 def test_the_same_filing_from_the_other_exchange_is_a_duplicate_and_an_ai_failure_is_recorded(tmp_path):
     feed = [filing(), filing(source="NSE", minutes=1)]
     w, sessions, _ = watcher(tmp_path, feed, FakeLLM(fail=True))

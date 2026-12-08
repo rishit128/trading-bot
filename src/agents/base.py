@@ -28,10 +28,6 @@ class AgentContext:
 
     symbol: str
     snapshot: Snapshot
-    # Lazy market context (index regime / VIX / relative strength); None when it is unavailable or not wired up.
-    market: Callable[[], Optional[object]] = lambda: None
-    # Lazy company fundamentals (recent quarters' sales and profit, ratios); None when unavailable or not wired up.
-    company: Callable[[], Optional[object]] = lambda: None
     # The broker's research call on this stock (src.data.house_calls.HouseCall); None when there is none or no session.
     house: Callable[[], Optional[object]] = lambda: None
     # The market pulse on this stock (src.data.market_pulse.HotStock): its sector is surging; None when it is not.

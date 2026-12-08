@@ -54,11 +54,13 @@ class FilingWatcher:
         notify: Optional[Callable[[str], object]] = None,
         price_fn: Callable[[str], Optional[float]] = lambda symbol: None,
         held_fn: Callable[[], Set[str]] = lambda: set(),
+        candidates_fn: Callable[[], Set[str]] = lambda: set(),
         now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ):
         self.sessions, self.reader, self.llm, self.universe = sessions, reader, llm, universe
         self.is_session_day, self.market_cap_crore, self.notify = is_session_day, market_cap_crore, notify
         self.price_fn, self.held_fn, self.now_fn = price_fn, held_fn, now_fn
+        self.candidates_fn = candidates_fn
         self.failures = 0  # feed reads failed in a row
 
     def poll_once(self) -> int:
@@ -69,7 +71,9 @@ class FilingWatcher:
         return added
 
     def _store(self, filings) -> int:
-        wanted = self.universe() | self.held_fn()  # the swing account's holdings are read too, to warn about them
+        # the swing account's holdings are read too, to warn about them, and its recent candidates, whose filings its AI
+        # reads before a buy (src.agents.filings): only 41 of 74 had any stored while the news list alone was kept
+        wanted = self.universe() | self.held_fn() | self.candidates_fn()
         added = 0
         with self.sessions() as s:
             record_notices(s, filings)  # results dates of every stock, for the swing bot's entry record
@@ -135,8 +139,10 @@ class FilingWatcher:
             for k, v in fields.items():
                 setattr(stored, k, v)
             s.commit()
-        if fields.get("material") and self.notify:
-            held = " ⚠️ YOU HOLD THIS (swing account)" if row.symbol in self.held_fn() else ""
+        held_now = row.symbol in self.held_fn()
+        # a swing candidate's filing is kept for the swing AI to read; it is announced only if the news list has the stock
+        if fields.get("material") and self.notify and (held_now or row.symbol in self.universe()):
+            held = " ⚠️ YOU HOLD THIS (swing account)" if held_now else ""
             self.notify(
                 f"[NEWS] material filing{held}: {row.symbol} {fields['event_type']} ({fields['direction']}, surprise "
                 f"{fields['surprise']}): {fields['material_reason']}. {row.subject[:120]}"

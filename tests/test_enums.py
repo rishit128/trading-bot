@@ -5,7 +5,6 @@ import json
 import pytest
 from sqlalchemy import select
 
-from src.agents.technical import COT_SCHEMA, AdvancedSignal
 from src.database import DecisionRecord, OrderRecord
 from src.engine.enums import ACTION_VALUES, NOT_A_PLACED_BUY, SILENT_STATUSES, Action, DecisionSource, OrderStatus
 from src.llm import SIGNAL_SCHEMA, AgentSignal
@@ -31,12 +30,11 @@ def test_members_are_the_old_strings_so_nothing_stored_or_sent_changes():
     assert {d.value for d in DecisionSource} == {"agents", "trend_exit", "house_exit"}
 
 
-def test_every_json_schema_sent_to_the_model_offers_exactly_the_three_actions():
-    from src.agents.technical import schemas as agents
+def test_the_json_schemas_sent_to_the_models_offer_only_their_actions():
+    assert SIGNAL_SCHEMA["schema"]["properties"]["action"]["enum"] == ["BUY", "SELL", "HOLD"]
+    from src.agents.filings.schemas import FILINGS_SCHEMA  # the filings check answers BUY or BLOCK only: it cannot sell
 
-    schemas = [SIGNAL_SCHEMA, COT_SCHEMA, agents.REFLECT_SCHEMA]
-    for schema in schemas:
-        assert schema["schema"]["properties"]["action"]["enum"] == ["BUY", "SELL", "HOLD"], schema["name"]
+    assert FILINGS_SCHEMA["schema"]["properties"]["decision"]["enum"] == ["BUY", "BLOCK"]
 
 
 def test_typos_are_rejected_instead_of_becoming_a_different_branch():
@@ -47,20 +45,6 @@ def test_typos_are_rejected_instead_of_becoming_a_different_branch():
     with pytest.raises(ValueError):
         AgentSignal(action="MAYBE", confidence=0.5, reasoning="r")
     assert AgentSignal(action="BUY", confidence=0.5, reasoning="r").action is Action.BUY  # a model's string becomes the enum
-    body = dict(
-        action="HOLD",
-        confidence=0.5,
-        edge_confidence=0.5,
-        step1_trend="up trend",
-        step2_overbought="fine",
-        step3_volume="ok volume",
-        company_check="results fine",
-        market_check="market calm",
-        step4_confluence=5,
-        step5_risks=["gap risk"],
-        final_reasoning="stand aside",
-    )
-    assert AdvancedSignal(**body).action is Action.HOLD
 
 
 def test_the_placement_groups_are_derived_from_the_enum_not_retyped():

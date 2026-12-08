@@ -1,7 +1,6 @@
 """Focused tests for the LLM-upgrade gaps called out in the review doc that earlier tests do not cover:
 
 * first call: the one-shot LLM retry on parse/validation failure (and that transport/dead-model failures are not retried)
-* reflection: the client-side clamp that stops a stage from raising conviction, and the fixed humility tail
 * cross: both new indexes exist on fresh and pre-existing databases"""
 
 import json
@@ -12,16 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from src.agents.base import LEAD
-from src.agents.technical import (
-    COT_SCHEMA,
-    AdvancedSignal,
-    ReflectionChain,
-    ReflectionStage,
-    mechanical_action,
-    mechanical_baseline,
-)
-from src.agents.technical.phases import apply_reflection
-from src.agents.technical.prompts import cot_prompt
+from src.agents.rule import mechanical_action
 from src.config import Settings
 from src.data.indicators import Snapshot
 from src.database import DecisionRecord, make_session_factory
@@ -30,8 +20,7 @@ from src.llm import RETRY_HINT, AgentSignal, LLMClient, LLMUnavailable
 from src.ops.replay import replay
 from src.pipeline import TradingPipeline
 from src.versions import VERSIONS
-from tests.test_cot import COT_GOOD
-from tests.test_llm_and_pipeline import FakeBroker, FakeOpenAI, StubAgent
+from tests.test_llm_and_pipeline import FakeBroker, StubAgent
 
 SNAP = Snapshot("AAPL", 100.0, 98.0, 95.0, 60.0, 1000)
 
@@ -116,45 +105,6 @@ def test_transient_errors_are_retried_then_the_next_model_and_missing_models_are
     assert "a" in llm.dead  # and skipped for the rest of this session
 
 
-# ------------------------------------------------------------------ reflection: monotonic clamp + humility
-def test_reflection_never_lets_a_stage_raise_conviction():
-    base = SimpleNamespace(confidence=0.75)
-    rising = ReflectionChain(
-        action="BUY",
-        confidence=0.9,
-        step2_reflection=ReflectionStage(conviction=0.9, reason="overconfident"),
-        step3_fundamental=ReflectionStage(conviction=0.85, reason="sure"),
-        step4_macro=ReflectionStage(conviction=0.8, reason="uptrend"),
-        step5_integration=ReflectionStage(conviction=0.8, reason="still sure"),
-        step6_risk=ReflectionStage(conviction=0.8, reason="very sure"),
-        biggest_risk="x",
-        what_proves_us_wrong="y",
-        bias_check=[],
-    )
-    steps, final = apply_reflection(base, rising)
-    # Every later stage that tried to go above 0.75 is pinned to the previous conviction (never up).
-    assert [c for _, c, _ in steps] == pytest.approx([0.75, 0.75, 0.75, 0.75, 0.75, 0.75])
-    assert final == pytest.approx(0.65)  # 0.75 minus the 0.10 humility, even though the model wanted 0.8
-
-
-def test_reflection_keeps_model_drops_and_applies_humility_once():
-    falling = ReflectionChain(
-        action="SELL",
-        confidence=0.3,
-        step2_reflection=ReflectionStage(conviction=0.7, reason="r2"),
-        step3_fundamental=ReflectionStage(conviction=0.6, reason="r3"),
-        step4_macro=ReflectionStage(conviction=0.5, reason="r4"),
-        step5_integration=ReflectionStage(conviction=0.5, reason="r5"),
-        step6_risk=ReflectionStage(conviction=0.4, reason="r6"),
-        biggest_risk="x",
-        what_proves_us_wrong="y",
-        bias_check=[],
-    )
-    steps, final = apply_reflection(SimpleNamespace(confidence=0.75), falling)
-    assert [c for _, c, _ in steps] == pytest.approx([0.75, 0.7, 0.6, 0.5, 0.5, 0.4])
-    assert final == pytest.approx(0.3)  # 0.4 - 0.10, exactly the one humility discount
-
-
 # ------------------------------------------------------------------ cross: setting + database indexes
 def _index_names(path):
     con = sqlite3.connect(path)
@@ -189,36 +139,6 @@ def test_mechanical_action_captures_the_filter_rule():
     assert mechanical_action(DOWN) == "HOLD"  # trend broken
     overbought = Snapshot("AAPL", 100.0, 98.0, 95.0, 72.0, 1000)
     assert mechanical_action(overbought) == "HOLD"
-    assert mechanical_baseline(SNAP).startswith("BUY (") and "filter" in mechanical_baseline(SNAP)
-    assert mechanical_baseline(DOWN).startswith("HOLD (")
-
-
-def test_cot_prompt_declares_mechanical_baseline_and_rule_check():
-    p = cot_prompt(SNAP)
-    assert "MECHANICAL BASELINE" in p and mechanical_baseline(SNAP)[:3] in p
-    assert "STEP 6 (rule check)" in p and "rule_alignment" in p and "falsification" in p
-    assert "'deviate' if you override it" in p and "MECHANICAL BASELINE (the deterministic" in p
-
-
-def test_advanced_signal_carries_alignment_falsification_and_answering_model():
-    body = json.loads(COT_GOOD)
-    body.update({"rule_alignment": "deviate", "falsification": "a close below MA50 would invalidate the trend"})
-    fake = FakeOpenAI({"a": json.dumps(body)})
-    llm = LLMClient(["a"], client=fake)
-    advanced = llm.structured_call("p", AdvancedSignal, COT_SCHEMA)
-    assert advanced.rule_alignment == "deviate"
-    assert advanced.raw_model == "a"
-    sig = advanced.to_signal()
-    assert sig.details.rule_alignment == "deviate"
-    assert sig.details.falsification.startswith("a close below")
-    assert sig.details.raw_model == "a"
-
-
-def test_old_payloads_without_the_new_fields_still_parse_and_are_stamped():
-    llm = LLMClient(["a"], client=FakeOpenAI({"a": COT_GOOD}))  # COT_GOOD predates rule_alignment/falsification
-    advanced = llm.structured_call("p", AdvancedSignal, COT_SCHEMA)
-    assert advanced.rule_alignment is None and advanced.falsification is None
-    assert advanced.raw_model == "a"
 
 
 def test_pipeline_persists_raw_model_rule_alignment_and_falsification(tmp_path):

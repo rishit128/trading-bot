@@ -2,7 +2,6 @@
 the owner what has been learned so far (above all: do the AI's calls beat the plain rule it sits on?)."""
 
 import logging
-import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, List, Optional, Protocol, Sequence, Tuple
 
@@ -16,9 +15,7 @@ from src.learning.mistakes import (
     ai_vs_rule,
     breakdown,
     fmt,
-    group_stats,
     load_judged,
-    rule_action_from_snapshot,
     rule_buy_passes,
 )
 from src.learning.outcomes import HORIZONS, LabelSummary, label_outcomes
@@ -36,7 +33,6 @@ LABELLED_ON = "outcomes_labelled_on"  # the control flag holding the date of the
 REPORTED_WEEK = "learning_report_week"  # the ISO week (YYYY-Www) the last weekly report was sent for
 FALLBACK_ALERTED = "fallback_alert_day"  # the date the owner was last told that fallback models were answering
 FALLBACK_LIMIT, FALLBACK_WINDOW_DAYS, FALLBACK_MIN_CALLS = 0.20, 7, 20
-MIN_VETOES = 60  # matured critic vetoes needed before the critic is judged
 
 
 class DailyOutcomeLabelling:
@@ -110,38 +106,15 @@ def learning_report(
         lines.append("  Of the rule BUYs it passed on:")
         lines += [f"    {fmt(g)}" for g in breakdown(passes, rule_buy_passes, min_samples, horizon)]
     lines.append("  The AI adds value only if 'rule BUY, AI bought' beats 'rule BUY, AI passed'.")
-    lines += critic_lines(judged, horizon, min_samples)
     lines += model_lines(sessions, judged, horizon, min_samples, primary_model)
     if make_reserve is not None:
         lines += reserve_lines(make_reserve)
-    lines.append(research_gate_line(sessions))
     if mark is not None:
         lines.append(
             f"Holdout reserve (the recorded decisions replayed on their own): equity {mark.equity:,.0f} "
             f"({mark.return_pct:+.2%}), {mark.decisions} decisions, {mark.closed_trades} closed trades"
         )
     return "\n".join(lines)
-
-
-def critic_lines(judged: Sequence[Judged], horizon: int, min_samples: int) -> List[str]:
-    """Does the reflection critic earn its keep? Its vetoed BUYs against the BUYs it let through (both on rule BUYs). After
-    MIN_VETOES matured vetoes: if the vetoed group did not do worse than the upheld one (by more than their combined 95%
-    intervals, which are over dates), the critic avoided nothing and LLM_REFLECT can go off. Only advice: nothing is switched."""
-    vetoed = [j for j in judged if ai_vs_rule(j) == "rule BUY, AI passed" and j.vetoed]
-    upheld = [j for j in judged if ai_vs_rule(j) == "rule BUY, AI bought"]
-    out = group_stats("critic vetoed", vetoed, min_samples, horizon), group_stats("critic upheld", upheld, min_samples, horizon)
-    lines = [f"  {fmt(g)}" for g in out]
-    veto, kept = out
-    if len(vetoed) < MIN_VETOES:
-        return lines + [f"  Critic verdict after {MIN_VETOES} matured vetoes (have {len(vetoed)}): not yet."]
-    if not (veto.sufficient and kept.sufficient and veto.mean_net is not None and kept.mean_net is not None):
-        return lines + ["  Critic verdict: not enough independent observations yet."]
-    worse = veto.mean_net < kept.mean_net - math.hypot(veto.ci95 or 0.0, kept.ci95 or 0.0)
-    return lines + [
-        "  Critic verdict: the vetoed BUYs did worse, so the critic is avoiding losses: keep LLM_REFLECT on."
-        if worse
-        else "  Critic verdict: the vetoed BUYs did not do worse than the upheld ones: LLM_REFLECT can be switched off."
-    ]
 
 
 def fallback_share(sessions, primary_model: str, since: datetime) -> Tuple[float, int]:
@@ -183,28 +156,6 @@ def reserve_lines(make_reserve: Callable[[], Replay]) -> List[str]:
         f"BUYs {c['ai_equity']:,.0f} ({c['ai_trades']} trades); AI minus rule {c['mean_diff']:+.3%} a day (t {c['t']:+.1f}, "
         f"{c['days']} paired days)."
     ]
-
-
-def research_gate_line(sessions) -> str:
-    """What a gate on research-only candidates would have changed (record only: nothing is blocked). Counted on the
-    latest decision per stock-session whose stock only a broker research call put on the list."""
-    latest = (
-        select(func.max(DecisionRecord.id))
-        .where(DecisionRecord.bar_date.isnot(None))
-        .group_by(DecisionRecord.symbol, DecisionRecord.bar_date)
-    )
-    with sessions() as s:
-        rows = s.execute(
-            select(DecisionRecord.final_action, DecisionRecord.rule_action, DecisionRecord.snapshot_json, DecisionRecord.screen_verdict)
-            .where(DecisionRecord.id.in_(latest), DecisionRecord.candidate_source == "research")
-        ).all()  # fmt: skip
-    buys = [(rule or rule_action_from_snapshot(snap), screen) for action, rule, snap, screen in rows if action == "BUY"]
-    rule_hold = sum(rule == "HOLD" for rule, _ in buys)
-    filtered = sum(screen == "filtered out" for _, screen in buys)
-    return (
-        f"Research-only candidates (recorded, nothing blocked): {len(rows)} stock-sessions, {len(buys)} AI BUYs; a rule "
-        f"gate would have turned {rule_hold} of those BUYs into HOLDs, and the screener had filtered out {filtered}"
-    )
 
 
 class WeeklyLearningReport:

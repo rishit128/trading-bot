@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from typing import Dict, Mapping, Optional
 
 from src.agents.base import ADVISOR, LEAD
-from src.agents.technical.prompts import cot_prompt
+from src.agents.filings.evidence import Evidence
+from src.agents.filings.prompts import filings_prompt
 from src.data.indicators import Snapshot
 from src.database import DecisionRecord
 from src.engine.agent_signal import AgentSignal
@@ -57,15 +58,11 @@ def replay(record: DecisionRecord, roles: Mapping[str, str] = DEFAULT_ROLES) -> 
         recomputed = combine_signals(signals, roles).action if signals else None
     lead = signals.get("technical")
     shown = lead.details if lead is not None and lead.details is not None else None
+    # the filings check's prompt (swing-v8) from the evidence it recorded; earlier decisions' analyst prompts are not rebuilt
+    # (that code was removed on 2026-12-08: git history has it)
     prompt = (
-        cot_prompt(
-            snap,
-            shown.market_context_json if shown else None,
-            shown.company_json if shown else None,
-            shown.house_call_json if shown else None,
-            shown.pulse_json if shown else None,
-        )
-        if snap is not None
+        filings_prompt(record.symbol, [Evidence(**e) for e in shown.evidence_json])
+        if shown is not None and shown.tier == "filings" and shown.evidence_json
         else None
     )
     versions = None

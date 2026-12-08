@@ -386,3 +386,45 @@ def test_results_gap_verdict_gate():
     assert results_gap_verdict(Stats(90, 35, 0.5, 0.6, 3.0, 0.4, 0.6), good).startswith("RUNNING")
     assert results_gap_verdict(Stats(120, 35, 0.5, 0.6, 3.0, -0.1, 0.6), good).startswith("FAIL")
     assert results_gap_verdict(good, Stats(120, 35, -0.1, 0.6, 3.0, 0.4, 0.6)).startswith("FAIL")
+
+
+def v8(symbol, day, blocked=False, good=False, tier="filings", version="swing-v8", source="screener"):
+    details = {"tier": tier, "evidence_json": []}
+    if blocked:
+        details["block_category"] = "fraud_governance"
+    if good:
+        details["good_news_ids"] = ["F1"]
+    return dict(symbol=symbol, bar_date=day, candidate_source=source, strategy_version=version,
+                signals_json=json.dumps({"technical": {"details": details}}))  # fmt: skip
+
+
+def test_the_filings_check_is_judged_against_the_same_days_bought_rule_buys():
+    from src.research.shadow import block_verdict, filings_cells, news_rank_verdict
+
+    decisions = pd.DataFrame(
+        [v8("A", "2026-12-10", blocked=True), v8("B", "2026-12-10"), v8("C", "2026-12-10", good=True),
+         v8("D", "2026-12-10", version="swing-v7"), v8("E", "2026-12-10", source="held"),
+         {**v8("F", "2026-12-10", tier="rule"), "signals_json": json.dumps({"technical": {"details": {"tier": "rule"}}})}]
+    )  # fmt: skip
+    outcomes = pd.DataFrame(
+        {"symbol": list("ABCDEF"), "bar_date": ["2026-12-10"] * 6, "gross_return": [-0.05, 0.02, 0.08, 0, 0, 0]}
+    )
+    cells = filings_cells(decisions, outcomes)
+    assert sorted(cells["symbol"]) == ["A", "B", "C"]  # swing-v7, a held stock and a rule HOLD are not rule BUYs of swing-v8
+    a = cells.set_index("symbol")
+    assert a.loc["A", "block_excess"] == pytest.approx(-0.05 - 0.05)  # against the bought B and C's mean
+    assert a.loc["C", "news_excess"] == pytest.approx(0.08 - 0.02)  # against B, bought without good news
+    assert block_verdict(cells) == "RUNNING (1 of 40 blocks)"
+    assert news_rank_verdict(cells).startswith("RUNNING (1 of 100")
+
+
+def test_forty_blocks_that_trailed_by_more_than_two_percent_pass():
+    from src.research.shadow import block_verdict, filings_cells
+
+    rows, outs = [], []
+    for i in range(40):
+        day = f"2026-12-{10 + i % 20:02d}" if i < 20 else f"2027-01-{1 + i % 20:02d}"
+        rows += [v8(f"X{i}", day, blocked=True), v8(f"Y{i}", day)]
+        outs += [(f"X{i}", day, -0.02 - 0.001 * (i % 3)), (f"Y{i}", day, 0.03)]
+    cells = filings_cells(pd.DataFrame(rows), pd.DataFrame(outs, columns=["symbol", "bar_date", "gross_return"]))
+    assert block_verdict(cells).startswith("PASS")

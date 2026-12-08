@@ -7,7 +7,7 @@ import os
 import sys
 from typing import Callable, Dict, Tuple
 
-from src.agents.technical import TechnicalAgent
+from src.agents.filings.agent import FilingsAgent
 from src.app.portfolio_agent import (
     PortfolioCommand,
     make_explainer,
@@ -19,6 +19,7 @@ from src.app.portfolio_agent import (
 from src.app.reports import print_positions
 from src.app.wiring import (
     build_market_wiring,
+    build_real_mirror,
     calls_db_url,
     gaponly_db_url,
     intraday_db_url,
@@ -30,7 +31,6 @@ from src.app.wiring import (
 )
 from src.config import Settings
 from src.control import Control
-from src.data.fundamentals import FundamentalsProvider
 from src.data.india import SUFFIX
 from src.data.market_context import MarketContextProvider
 from src.data.market_data import fetch_daily_bars
@@ -47,6 +47,7 @@ from src.ops.holdout import HoldoutReserve
 from src.ops.preflight import build_checks, critical_failures, format_results, run_checks
 from src.ops.shadow_watch import latest_summary
 from src.pipeline import TradingPipeline
+from src.real.mirror import HELP, TEST_HELP
 from src.runner import run_cycle, run_loop
 
 log = logging.getLogger(__name__)
@@ -84,9 +85,13 @@ def build_pipeline(live: bool) -> TradingPipeline:
     except Exception as e:  # the intraday views are optional; never stop the swing bot for them
         print(f"intraday status commands unavailable: {type(e).__name__}")
     notify = None
+    outbox: list = []  # the Telegram sender, once configured below: the real mirror's alerts go there
+    # REAL money, swing account only: follows this account's paper trades at Angel One (None unless REAL_TRADING=on)
+    real = build_real_mirror(settings, control, kit.broker, lambda m: [send(m) for send in outbox])
     token, chat_id = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     if token and chat_id:
         notify = Notifier(token, chat_id).send
+        outbox.append(notify)
         # /portfolio: the read-only real-account agent. It shares this Telegram bot, so this listener hands it the OTP.
         # /research_start keeps the same login open through the day and feeds the house-call snapshot.
         portfolio = PortfolioCommand(notify, make_explainer(llm), research_sink=make_research_sink(house_calls, to_html(notify)))
@@ -97,35 +102,35 @@ def build_pipeline(live: bool) -> TradingPipeline:
             "/market": ("the market now: trend, risk (VIX) and today's breadth", market_report),
             "/shadow": ("the record-only tests: the latest numbers and verdicts", latest_summary),
         }
+        if real is not None:
+            for name, handler in (("/real_status", real.status), ("/real_stop", real.stop), ("/real_resume", real.resume)):
+                extra[name] = (HELP[name], handler)
+            if real.test_enabled:  # these need the command's text (the stock): routed to the mirror below
+                extra.update({name: (line, lambda: "") for name, line in TEST_HELP.items()})
         CommandListener(
             token,
             chat_id,
-            lambda text: handle_command(
-                text,
-                control,
-                kit.broker,
-                settings,
-                intraday_broker,
-                extra,
-                gaponly_broker,
-                news_broker,
-                calls_broker,
+            lambda text: (
+                real.test_command(text)
+                if real is not None and (text or "").split(" ")[0].split("@")[0].lower() in TEST_HELP
+                else handle_command(
+                    text,
+                    control,
+                    kit.broker,
+                    settings,
+                    intraday_broker,
+                    extra,
+                    gaponly_broker,
+                    news_broker,
+                    calls_broker,
+                )
             ),
             intercept=portfolio.inbox.offer,
         ).start()
     else:
         print("Telegram not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID); alerts and /pause disabled")
-    market_provider = MarketContextProvider()
-
-    def market_context(snapshot):
-        """Market situation for the stock's prompt (index regime, VIX, relative strength); a failure means none."""
-        try:
-            return market_provider.context(snapshot.symbol, snapshot)
-        except Exception as e:
-            log.warning("market context failed for %s: %s: %s", snapshot.symbol, type(e).__name__, e)
-            return None
-
-    agents = [TechnicalAgent(llm, use_cot=settings.llm_cot, use_reflect=settings.llm_reflect)]
+    # swing-v8: the rule decides; the AI reads the filings the news watcher stores and may only block (STRATEGY.md)
+    agents = [FilingsAgent(llm, make_session_factory(news_db_url()))]
     pipeline = TradingPipeline(
         settings,
         agents,
@@ -136,14 +141,13 @@ def build_pipeline(live: bool) -> TradingPipeline:
         notify=notify,
         universe_fn=kit.screener.symbols_for if kit.screener else None,
         quote_fn=kit.quote_fn,
-        market_context_fn=market_context,
-        fundamentals_fn=FundamentalsProvider(),
         broker_label=kit.broker_label,
         house_calls_fn=house_calls.current,
         screen_verdict_fn=kit.screener.verdict if kit.screener else None,
         pulse=MarketPulse(kit.screener.movers) if kit.screener and settings.market_pulse else None,
         context_fn=swing_entry_context(settings),
     )
+    pipeline.real_mirror = real
     return pipeline
 
 
@@ -277,6 +281,9 @@ def run_trading_bot(live: bool, holdout: bool, loop_minutes: int | None) -> None
     def after_cycle() -> None:
         """Chores after each cycle: mark the holdout reserve (if enabled), label matured outcomes (once a day) and send
         the learning report (once a week)."""
+        real = getattr(pipeline, "real_mirror", None)
+        if real is not None:
+            real.sync()  # REAL orders: follow this cycle's paper trades at Angel One (swing only)
         if reserve_callback is not None:
             reserve_callback()
         labeller()

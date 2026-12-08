@@ -7,8 +7,7 @@ import openai
 import pytest
 from sqlalchemy import select
 
-from src.agents.base import ADVISOR, LEAD, AgentContext
-from src.agents.technical import TechnicalAgent
+from src.agents.base import ADVISOR, LEAD, AgentContext, fail_safe_hold
 from src.config import RiskLimits, Settings
 from src.data.indicators import Snapshot
 from src.database import DecisionRecord, OrderRecord, make_session_factory
@@ -43,22 +42,6 @@ def api_error():
 
 
 GOOD = json.dumps({"action": "BUY", "confidence": 0.8, "reasoning": "uptrend"})
-# A chain-of-thought response valid against COT_SCHEMA: what the default TechnicalAgent now asks for.
-COT_OK = json.dumps(
-    {
-        "action": "BUY",
-        "confidence": 0.8,
-        "edge_confidence": 0.5,
-        "step1_trend": "uptrend",
-        "step2_overbought": "not overbought",
-        "step3_volume": "volume confirms",
-        "company_check": "sales and profit growing",
-        "market_check": "market supportive",
-        "step4_confluence": 6,
-        "step5_risks": ["earnings"],
-        "final_reasoning": "uptrend",
-    }
-)
 
 
 def test_llm_uses_first_model_and_sends_schema():
@@ -100,9 +83,8 @@ SNAP = Snapshot("AAPL", 100.0, 98.0, 95.0, 60.0, 1000)
 CTX = AgentContext("AAPL", SNAP)
 
 
-def test_technical_agent_fails_safe_to_hold():
-    agent = TechnicalAgent(LLMClient(["a"], client=FakeOpenAI({"a": api_error()})))
-    s = agent.analyze(CTX)
+def test_the_fail_safe_signal_is_a_hold_with_no_confidence():
+    s = fail_safe_hold("every model failed")
     assert s.action == "HOLD" and s.confidence == 0.0
 
 
@@ -298,10 +280,8 @@ def test_model_cannot_set_the_degraded_flag():
 
 
 def test_failsafe_hold_is_marked_degraded_and_real_signal_is_not():
-    bad = TechnicalAgent(LLMClient(["a"], client=FakeOpenAI({"a": api_error()})))
-    assert bad.analyze(CTX).degraded is True
-    good = TechnicalAgent(LLMClient(["a"], client=FakeOpenAI({"a": COT_OK})))
-    assert good.analyze(CTX).degraded is False
+    assert fail_safe_hold("down").degraded is True
+    assert LLMClient(["a"], client=FakeOpenAI({"a": GOOD})).signal("p").degraded is False
 
 
 def test_llm_client_uses_bounded_timeout_and_no_hidden_sdk_retries(monkeypatch):

@@ -6,7 +6,10 @@ rules change. The decisions table stores these per-decision (columns added by th
 can answer "why did behaviour change on that date" by comparing stamps instead of guessing."""
 
 FEATURE_VERSION = "indicators-v4"  # v3 + 12-1 month momentum (the scanner's ranking signal) in the snapshot
-PROMPT_VERSION = "technical-v13"  # v12 + Brent crude and its monthly change in the market line
+# filings-v1 (swing-v8): the AI no longer analyses the chart; it reads the stock's last 30 days of filings and the broker call
+# and may answer BLOCK with a cited reason (src.agents.filings.prompts). Up to technical-v13 the analyst's prompt (removed
+# 2026-12-08; in git history).
+PROMPT_VERSION = "filings-v1"
 SCHEMA_VERSION = "signal-v1"  # the llm.SIGNAL_SCHEMA output contract, frozen for replay compatibility
 # swing-v1: mechanical BUY filter + trend exit + 15% protective stop, sized and gated by the risk engine, paper broker.
 # swing-v2: the same, with the stocks of open broker Swing/Momentum/Stellar Pick buy calls added to the candidates.
@@ -22,7 +25,12 @@ SCHEMA_VERSION = "signal-v1"  # the llm.SIGNAL_SCHEMA output contract, frozen fo
 #           position's target, at most 25% over it (src.engine.risk_engine.ROUND_UP_LIMIT), instead of always down. 10-year
 #           backtest at the real fees: +281% (Sharpe 0.85) against +235% (0.78); last 3 years +133% (1.34) against +90% (1.05).
 #           Fewer, larger positions and a 2.5% fee floor were tested the same day and did worse: not adopted.
-STRATEGY_VERSION = "swing-v7"
+# swing-v8 (2026-12-08, the owner's decision after the AI review in STRATEGY.md): the price rule decides every buy; the AI may
+#           only block a rule BUY for a reason from a fixed list that it cites and quotes from the stock's filings or broker
+#           call, accepted only if the quote is in the item and a second ask repeats it. It no longer adds stocks, sells, or
+#           sees the chart and Yahoo company numbers, and when it is down the rule's buys go ahead. This is the 10-year
+#           backtests' system (the AI there approved every rule BUY) plus the block. The old AI's code was removed the same day (git history).
+STRATEGY_VERSION = "swing-v8"
 
 # The intraday engine (a separate paper account). Recorded with every signal so results can be split by system version.
 #   orb-v1: sizing borrowed from the swing settings (5% of equity), stop/target replay dropped each bar's tail, no record

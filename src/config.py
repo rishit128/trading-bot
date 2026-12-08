@@ -128,7 +128,6 @@ class Settings:
     max_daily_volatility: float = 0.04
     trend_exit: bool = True  # sell a held stock when its last completed close is below its 200-day average
     house_exit: bool = True  # swing-v6: sell a held stock when the broker's swing BUY call on it ends after we bought
-    research_rule_gate: bool = False  # a BUY on a stock only a broker research call put on the list needs the rule's BUY too
     core_sleeve: str = (
         ""  # index ETFs held outside the stock logic, e.g. "NIFTYBEES:0.15,MID150BEES:0.15" (src.engine.core_sleeve)
     )
@@ -147,8 +146,6 @@ class Settings:
     # Sampling temperature. 0 asks for the model's single most likely answer: the live record showed the same stock on the
     # same bar answered HOLD one time and BUY the next, which turns the 0.60 confidence gate into a coin toss.
     llm_temperature: float = 0.0
-    llm_cot: bool = True  # the full analysis prompt (chart, company, market) with its reasoning stored per decision
-    llm_reflect: bool = True  # reflection: a veto-only critic of each BUY/SELL before it is final
     # The intraday engine (its own paper account) is sized by RISK, not by the swing settings above: a position is the
     # smaller of "the stop-out costs intraday_risk_pct of equity" and "at most intraday_max_position_pct of equity", cash
     # only (no leverage). Borrowing the swing 5% left a Rs 20,000 account unable to buy any stock above Rs 985, silently
@@ -169,6 +166,10 @@ class Settings:
     intraday_universe: tuple = ()  # explicit symbols; empty = the Nifty 100 file if saved, else Yahoo's top 100 by traded value
     intraday_archive: bool = True  # save every finished session's 5-minute bars (Yahoo keeps only ~60 sessions)
     heartbeat_file: str = ""  # where the loop records each cycle's outcome for the container health check; empty = off
+    # REAL money (src.real.mirror), SWING account only: Angel One holds what the swing paper account holds, same shares. Off = nothing real.
+    real_trading: bool = False
+    real_test: bool = False  # on = /real_test SYMBOL may place one small manual real test order a day
+    real_test_max: float = 100.0  # rupees: the value of the real test buy
     risk: RiskLimits = field(default_factory=RiskLimits)
 
     def __post_init__(self):
@@ -236,7 +237,6 @@ def load_settings() -> Settings:
         max_daily_volatility=_float("MAX_DAILY_VOLATILITY", 0.04),
         trend_exit=os.getenv("TREND_EXIT", "true").strip().lower() != "false",
         house_exit=os.getenv("HOUSE_EXIT", "true").strip().lower() != "false",
-        research_rule_gate=os.getenv("RESEARCH_RULE_GATE", "false").strip().lower() == "true",
         core_sleeve=os.getenv("CORE_SLEEVE", "").strip(),
         market_pulse=os.getenv("MARKET_PULSE", "true").strip().lower() != "false",
         delivery_filter=os.getenv("DELIVERY_FILTER", "false").strip().lower() == "true",
@@ -245,8 +245,6 @@ def load_settings() -> Settings:
         llm_min_interval=_float("LLM_MIN_INTERVAL", 3.0),
         llm_concurrency=int(_float("LLM_CONCURRENCY", 2)),
         llm_temperature=_float("LLM_TEMPERATURE", 0.0),
-        llm_cot=os.getenv("LLM_COT", "true").strip().lower() != "false",
-        llm_reflect=os.getenv("LLM_REFLECT", "true").strip().lower() != "false",
         intraday_risk_pct=_float("INTRADAY_RISK_PCT", 0.005),
         intraday_max_position_pct=_float("INTRADAY_MAX_POSITION_PCT", 0.20),
         intraday_max_daily_loss_pct=_float("INTRADAY_MAX_DAILY_LOSS_PCT", 0.02),
@@ -259,5 +257,8 @@ def load_settings() -> Settings:
         intraday_universe=tuple(x.strip().upper() for x in os.getenv("INTRADAY_UNIVERSE", "").split(",") if x.strip()),
         intraday_archive=os.getenv("INTRADAY_ARCHIVE", "true").strip().lower() != "false",
         heartbeat_file=os.getenv("HEARTBEAT_FILE", "").strip(),
+        real_trading=os.getenv("REAL_TRADING", "off").strip().lower() == "on",
+        real_test=os.getenv("REAL_TEST", "off").strip().lower() == "on",
+        real_test_max=_float("REAL_TEST_MAX", 100.0),
         risk=risk,
     )

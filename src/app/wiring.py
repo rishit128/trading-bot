@@ -57,6 +57,44 @@ def intraday_db_url() -> str:
     return os.getenv("INTRADAY_DATABASE_URL", "sqlite:///intraday.db")
 
 
+def real_db_url() -> str:
+    """REAL orders sent to Angel One (src.real), kept apart from every paper account."""
+    return os.getenv("REAL_DATABASE_URL", "sqlite:///real.db")
+
+
+def build_real_mirror(settings: Settings, control, paper, notify):
+    """REAL money for the SWING account only (src.real.mirror): None unless REAL_TRADING or REAL_TEST is on and the swing
+    bot places paper orders. Angel One is logged in to only when a real order or /real_status first needs it."""
+    if not (settings.real_trading or settings.real_test) or settings.dry_run:
+        return None
+    from src.data.angel import CACHE_DIR, AngelSession, load_instruments
+    from src.data.india import IndiaClock
+    from src.database import make_session_factory
+    from src.engine import core_sleeve
+    from src.real.mirror import RealMirror
+    from src.real.orders import AngelOrders
+
+    session, clock = AngelSession(), IndiaClock()
+
+    def tokens():
+        listed = load_instruments(CACHE_DIR)
+        return {s: t for s, t in listed.tokens.items() if s not in listed.trade_to_trade}  # -EQ lines only
+
+    return RealMirror(
+        AngelOrders(session.api, tokens),
+        make_session_factory(real_db_url()),
+        control,
+        paper.holdings,
+        clock.is_open,
+        clock.today_ist,
+        active=settings.real_trading,
+        test_enabled=settings.real_test,
+        test_max=settings.real_test_max,
+        skip=core_sleeve.parse(settings.core_sleeve),
+        notify=notify,
+    )
+
+
 def news_db_url() -> str:
     """The news-catalyst paper strategy's own account and its filing log (src.news)."""
     return os.getenv("NEWS_DATABASE_URL", "sqlite:///news.db")

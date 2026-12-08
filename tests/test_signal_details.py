@@ -1,43 +1,40 @@
-"""`AgentSignal.details` is typed: what is written to the audit table keeps a stable shape, and old rows (including those
-from the removed decision-memory and market-context phases) still load."""
+"""`AgentSignal.details` is typed: what is written to the audit table keeps a stable shape, and old rows (the removed
+analyst AI's, with its critic, decision-memory and market-context sections) still load."""
 
 import json
 
 import pytest
 
-from src.agents.technical import TechnicalAgent
 from src.engine.agent_signal import AgentSignal, SignalDetails
 from src.pipeline import details_columns
-from tests.test_agent_analysis import COMPANY, COT_GOOD, MARKET, REFLECT_OK, context, llm
 
 REAL_TOP_LEVEL = {"action", "confidence", "degraded", "details", "raw_model", "reasoning"}
-REAL_REFLECTION_KEYS = {
-    "base_confidence_entering",
-    "bias_check",
-    "biggest_risk",
-    "conviction_adjustments",
-    "critic_confidence",
-    "final_action",
-    "final_confidence",
-    "humility_reduction",
-    "upheld",
-    "what_proves_us_wrong",
-}
+EVIDENCE = [
+    {"id": "F1", "date": "2026-12-01", "kind": "results", "direction": "down", "text": "subject: results | profit fell 40%"}
+]
 
 
 def full_signal():
-    return TechnicalAgent(llm([COT_GOOD, REFLECT_OK])).analyze(context(MARKET, COMPANY))
+    """A swing-v8 filings check that blocked a rule BUY, as the agent records it."""
+    details = SignalDetails(
+        tier="filings",
+        raw_model="m",
+        rule_alignment="deviate",
+        evidence_json=EVIDENCE,
+        good_news_ids=[],
+        block_category="profit_fall",
+        block_evidence="F1",
+        block_quote="profit fell 40%",
+    )
+    return AgentSignal(action="HOLD", confidence=0.75, reasoning="filings check BLOCKED the rule BUY", details=details)
 
 
 def test_the_stored_json_has_a_stable_shape():
     stored = full_signal().to_json_dict()
     assert set(stored) == REAL_TOP_LEVEL
     details = stored["details"]
-    assert set(details["reflection"]) == REAL_REFLECTION_KEYS
-    assert set(details["reasoning_chain"]) == {"trend", "overbought", "volume", "company", "market"}
-    assert details["company_json"]["pe"] == pytest.approx(19.5) and details["market_context_json"]["vix"] == 13.0
-    assert details["reflection"]["conviction_adjustments"][0] == {"stage": "step1_technical", "conviction": pytest.approx(0.75)}
-    assert None not in details.values()  # unset sections are absent, not stored as nulls
+    assert details["evidence_json"] == EVIDENCE and details["block_category"] == "profit_fall"
+    assert "reflection" not in details and None not in details.values()  # unset sections are absent, not stored as nulls
     json.dumps(stored)  # and it is plain JSON
 
 
@@ -94,27 +91,17 @@ def test_a_real_stored_row_from_before_this_change_still_loads():
 
 def test_invalid_values_are_rejected_instead_of_silently_accepted():
     with pytest.raises(ValueError):
-        SignalDetails(tier="turbo")  # not one of the two tiers
+        SignalDetails(tier="turbo")  # not one of the tiers
     with pytest.raises(ValueError):
         SignalDetails(rule_alignment="maybe")
 
 
 def test_the_decision_columns_are_derived_from_the_typed_details():
     cols = details_columns(full_signal().details)
-    assert cols["base_confidence"] == pytest.approx(0.75)
-    assert json.loads(cols["risks_json"]) and json.loads(cols["reasoning_chain_json"])["company"].startswith("Sales")
-    assert json.loads(cols["market_context_json"])["index_above_ma200"] is True
-    assert json.loads(cols["bias_check"]) == ["confirmation bias", "anchoring to the trend"]
-    assert [c["stage"] for c in json.loads(cols["conviction_adjustments"])][0] == "step1_technical"
-    assert cols["rule_alignment"] in ("agree", "deviate")
+    assert cols["rule_alignment"] == "deviate" and cols["raw_model"] == "m"
+    assert cols["falsification"] == "profit fell 40%"  # the block's quote
+    assert cols["adjustment_reason"] == "filings check blocked: profit_fall (F1)"
+    rejected = details_columns(SignalDetails(tier="filings", block_rejected="profit_fall on F1: its quote is not in F1"))
+    assert rejected["adjustment_reason"].startswith("filings check: block not accepted")
     assert details_columns(None) == {}
     assert details_columns(SignalDetails())["risks_json"] is None and details_columns(SignalDetails())["bias_check"] is None
-
-
-def test_a_vetoed_call_records_the_veto_and_its_reason_and_takes_the_critics_confidence():
-    veto = json.dumps({**json.loads(REFLECT_OK), "action": "HOLD"})
-    signal = TechnicalAgent(llm([COT_GOOD, veto])).analyze(context())
-    assert signal.action == "HOLD" and signal.confidence == pytest.approx(0.5)  # the critic's humility-discounted number
-    assert signal.details.reflection.upheld is False and signal.details.reflection.critic_confidence == pytest.approx(0.5)
-    assert signal.details.adjustment_reason == "reflection vetoed the call: a gap-down on results"
-    assert "vetoed to HOLD" in signal.reasoning

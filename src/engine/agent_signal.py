@@ -50,7 +50,9 @@ class SignalDetails(BaseModel):
     """Everything an agent recorded about how it reached its call. Every field is optional: which ones are set depends on
     the tier that answered and on which refinement phases ran."""
 
-    tier: Optional[Literal["cot", "compact"]] = None  # the full chain of thought, or the compact fallback prompt
+    # the full chain of thought, or the compact fallback prompt (the analyst, to technical-v13); since swing-v8 "rule" (the price
+    # rule decided and no AI call was needed) or "filings" (the AI checked the stock's filings, src.agents.filings)
+    tier: Optional[Literal["cot", "compact", "rule", "filings"]] = None
     cot_failure: Optional[str] = None  # why the full prompt failed, when the compact tier answered
     raw_model: Optional[str] = None  # which configured model answered
     edge_confidence: Optional[float] = None
@@ -68,6 +70,14 @@ class SignalDetails(BaseModel):
     adjustment_reason: Optional[str] = None
     reflection: Optional[ReflectionDetails] = None
     reflection_skipped: Optional[bool] = None  # reflection was due but could not run (every model failed)
+    # the filings check (swing-v8): what it was shown, whether it blocked and on what, and the record-only good-news tag
+    evidence_json: Optional[List[dict]] = None  # the filings and house call shown, with their ids
+    block_category: Optional[str] = None  # the accepted block's reason (src.agents.filings.prompts.CATEGORIES)
+    block_evidence: Optional[str] = None  # the item it cited (F1.., H)
+    block_quote: Optional[str] = None  # the words it quoted, found in that item
+    block_rejected: Optional[str] = None  # why a block the model proposed was not accepted (no quote found, not repeated)
+    good_news_ids: Optional[List[str]] = None  # filings read as good news (record only; ranks nothing yet)
+    ai_failed: Optional[bool] = None  # the check could not run: the rule's call stands
 
 
 class AgentSignal(BaseModel):

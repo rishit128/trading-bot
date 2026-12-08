@@ -29,19 +29,23 @@ from src.research.shadow import (  # noqa: E402
     DRIFT_FROM,
     DRIFT_HOLD,
     FILING_RULES,
+    FILINGS_AI_FROM,
     HOLDS,
     JUDGED_HOLD,
     RESULTS_GAP_FROM,
     Stats,
     ai_cells,
     ai_verdict,
+    block_verdict,
     catalyst_verdict,
     drift_candidates,
     drift_trades,
     drift_verdict,
     filing_trades,
     filing_verdict,
+    filings_cells,
     follow_filings,
+    news_rank_verdict,
     profit_rise_crore,
     results_gap_trades,
     results_gap_verdict,
@@ -135,6 +139,36 @@ def ai_decisions() -> pd.DataFrame:
         "trading.db", "select symbol, bar_date, gross_return from decision_outcomes where horizon = ?", (SWING_HORIZON,)
     )
     return ai_cells(decisions, outcomes)
+
+
+def filings_ai() -> pd.DataFrame:
+    decisions = read(
+        "trading.db",
+        "select symbol, bar_date, candidate_source, strategy_version, signals_json from decisions "
+        "where strategy_version = 'swing-v8' and bar_date >= ? order by id",
+        (FILINGS_AI_FROM,),
+    )
+    outcomes = read(
+        "trading.db", "select symbol, bar_date, gross_return from decision_outcomes where horizon = ?", (SWING_HORIZON,)
+    )
+    return filings_cells(decisions, outcomes)
+
+
+def report_filings_ai() -> None:
+    cells = filings_ai()
+    print(f"\nS8 swing-v8 filings check: blocked against bought rule BUYs ({SWING_HORIZON}-session gross return):")
+    if cells.empty:
+        print("  no labelled swing-v8 decisions yet")
+    else:
+        for name, part in (("blocked", cells[cells["blocked"]]), ("bought", cells[~cells["blocked"]])):
+            print(line(name, stats(part.assign(net=part["gross_return"] * 100))))
+    print(" verdict:", block_verdict(cells))
+    print(f"\nS9 good news before a rule BUY (record only; {SWING_HORIZON}-session gross return):")
+    if not cells.empty:
+        bought = cells[~cells["blocked"]]
+        for name, part in (("good news", bought[bought["good_news"]]), ("none", bought[~bought["good_news"]])):
+            print(line(name, stats(part.assign(net=part["gross_return"] * 100))))
+    print(" verdict:", news_rank_verdict(cells))
 
 
 def report_ai() -> None:
@@ -343,6 +377,12 @@ def verdicts(
     out["S2 AI against the rule"] = (
         ai_verdict(cells[cells["day"] >= EVIDENCE_FROM]) if not cells.empty else "RUNNING (0 disagreements)"
     )
+    try:
+        ai8 = filings_ai()
+        out["S8 swing filings blocks"] = block_verdict(ai8)
+        out["S9 swing good-news buys"] = news_rank_verdict(ai8)
+    except Exception as e:  # a database without swing-v8's columns yet must not stop the other tests' report
+        out["S8 swing filings blocks"] = f"not read ({type(e).__name__})"
     out["S4 hold good results"] = (
         results_hold_verdict(good_results(followed), delivery_cost()) if not followed.empty else "RUNNING (0 results)"
     )
@@ -414,6 +454,7 @@ def main() -> None:
     signals = scored_signals()
     report_news_breakouts(signals)
     report_ai()
+    report_filings_ai()
     filings, bars = filings_and_bars()
     today = session_cutoff(datetime.now(ZoneInfo(IST)))
     followed = follow_filings(filings, bars, today)

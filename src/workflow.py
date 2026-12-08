@@ -264,7 +264,12 @@ def build_cycle_graph(services: CycleServices, analysis_graph, decision_graph):
                     "agents": said,
                 },
             )
-            services.note_lead_health(any(s is not None and s.degraded for n, s in a["signals"].items() if roles.get(n) == LEAD))
+            leads = [s for n, s in a["signals"].items() if roles.get(n) == LEAD]
+            if not any(s is not None and s.details is not None and s.details.tier == "rule" for s in leads):
+                # a stock the rule decided without asking the AI (swing-v8) says nothing about the AI's health
+                services.note_lead_health(
+                    any(s is not None and (s.degraded or bool(s.details and s.details.ai_failed)) for s in leads)
+                )
             results.append(SymbolResult(symbol, decision.action, decision.confidence, risk, status))
             if status and not services.settings.dry_run:
                 portfolio = services.refresh_portfolio()

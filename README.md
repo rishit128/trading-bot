@@ -4,6 +4,11 @@ A paper-trading bot: free OpenRouter AI models propose trades, a deterministic r
 a LangGraph workflow orchestrates everything. **Indian market by default** (NSE, rupees, IST hours, NSE holidays).
 
 > **Status: entry signal unproven. Paper trading / dry run only. Never real money.**
+>
+> **Real money, swing account only** (`src/real`, both flags off by default): `REAL_TRADING=on` makes Angel One hold what
+> the swing paper account holds, same shares (LIMIT delivery orders, own database `real.db`); `REAL_TEST=on` allows a
+> one-off `/real_test SYMBOL` order of `REAL_TEST_MAX` rupees. No other account trades real money. Telegram: `/real_status`,
+> `/real_stop`, `/real_resume`.
 > - 10-year test on Indian stocks: the bot's entry rule earned the same as simply holding the stock universe (+0.2%/yr
 >   over an equal-weight basket), before any survivorship correction. **No candidate signal showed a robust edge**
 >   (STRATEGY.md). Survivorship bias alone is worth ~9 points/yr in that data.
@@ -80,13 +85,12 @@ DECISION (per stock)   decide -> risk approved? -> execute
 2. **Analysis on completed daily bars only.** The AI prompt is therefore identical all session (and matches the
    backtest), so **AI answers are cached**: after the first cycle, later cycles cost 0 AI calls (measured: 84 s for the
    first cycle including the full-market scan, ~2 s afterwards).
-3. **The AI analyst** sees what the rule cannot: besides the chart and the rule's verdict, it is told why the stock was
-   picked (its 12-month momentum), the company's recent quarters (sales, profit, growth, debt, promoter holding, from
-   Yahoo) and the market situation (Nifty vs its 200-day average, India VIX). It follows the rule unless the company data
-   gives a concrete, numbered reason against it; a stretched chart or a weak market alone is not a reason (asked to
-   second-guess the chart alone it rejected two thirds of the rule's picks at random; skipping buys in weak markets halved
-   the 9-year return). A veto-only critic (`LLM_REFLECT`) reviews each BUY/SELL. The weekly Telegram report scores the
-   AI's calls against the plain rule's. Agents and stocks run in parallel (`ANALYSIS_WORKERS`); decisions and orders then
+3. **The rule decides; the AI checks the news** (swing-v8, `src/agents/filings`). The price rule's BUY is the call, as in
+   the backtests. When the stock has filings or a broker call in the last 30 days, the AI reads them and may block the
+   buy only for a reason from a fixed list (fraud or governance, regulator action, promoter selling or pledge, a large
+   profit fall, a broker SELL, a pending corporate event), quoting the filing; the block stands only if the quote is in
+   that filing and a second ask repeats it. The AI never adds or sells a stock, and when it is down the rule's buys go
+   ahead. Blocks are scored forward in the daily test tracker (S8). Agents and stocks run in parallel (`ANALYSIS_WORKERS`); decisions and orders then
    run one stock at a time in a fixed order, so risk limits always see fresh state.
 4. **Risk engine** (`src/engine/risk_engine.py`, plain code): the only source of order size; 5% per stock, 80% total,
    max 10 positions, halt on -2% day / -20% drawdown, min confidence 0.6, long only.

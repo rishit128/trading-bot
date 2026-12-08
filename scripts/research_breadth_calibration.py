@@ -70,7 +70,9 @@ def main() -> None:
     last = pd.DataFrame({"A": a, "B": b, "C": c}).tail(5)
     print("\nlast sessions:\n" + last.map(lambda v: f"{v:.0%}").to_string())
     if round(abs(rounded - LINE) * 100) >= round(MIN_SHIFT * 100):  # whole points: 0.55 - 0.60 is 5, not 4.999
-        print(f"\nDECISION: the whole-market line becomes {rounded:.0%} ({LINE:.0%} on the tested set lets through the same days)")
+        print(
+            f"\nDECISION: the whole-market line becomes {rounded:.0%} ({LINE:.0%} on the tested set lets through the same days)"
+        )
     else:
         print(f"\nDECISION: {LINE:.0%} stays (the matched whole-market line {rounded:.0%} is within {MIN_SHIFT:.0%} of it)")
 

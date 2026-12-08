@@ -155,44 +155,7 @@ def test_a_failing_report_never_reaches_the_trading_loop_and_is_retried(tmp_path
     assert Control(sessions).get_flag("learning_report_week") is None  # not marked as sent: next cycle tries again
 
 
-# ---------------------------------------------------------------- A3 the critic, A2 the models, A1 the rule-only replay
-def judged_group(n, net, *, vetoed, offset=0):
-    """n rule-BUY observations, two per date over n/2 dates, on distinct stocks: the AI passed (vetoed by the critic) or bought."""
-    from src.learning.mistakes import Judged
-
-    return [
-        Judged(
-            f"{'V' if vetoed else 'U'}{offset + i}",
-            f"2026-09-{1 + i % (n // 2):02d}",
-            "HOLD" if vetoed else "BUY",
-            0.7,
-            "agents",
-            "[reflection vetoed] too stretched" if vetoed else "fine",
-            net + 0.001 * (i % 3),
-            False,
-            rule_action="BUY",
-        )
-        for i in range(n)
-    ]
-
-
-def critic(vetoed_net, upheld_net, vetoes=60):
-    from src.learning.jobs import critic_lines
-
-    judged = judged_group(vetoes, vetoed_net, vetoed=True) + judged_group(60, upheld_net, vetoed=False)
-    return "\n".join(critic_lines(judged, horizon=1, min_samples=5))
-
-
-def test_the_critic_is_judged_only_after_sixty_matured_vetoes():
-    assert "not yet" in critic(-0.05, 0.02, vetoes=40) and "have 40" in critic(-0.05, 0.02, vetoes=40)
-
-
-def test_the_critic_stays_on_when_the_vetoed_buys_did_worse_and_can_go_off_when_they_did_not():
-    assert "keep LLM_REFLECT on" in critic(vetoed_net=-0.05, upheld_net=0.02)
-    assert "LLM_REFLECT can be switched off" in critic(vetoed_net=0.03, upheld_net=0.02)  # the vetoed ones did better
-    assert "LLM_REFLECT can be switched off" in critic(vetoed_net=0.02, upheld_net=0.02)  # no worse: the critic added nothing
-
-
+# ---------------------------------------------------------------- A2 the models, A1 the rule-only replay
 def test_the_share_of_calls_answered_by_fallback_models_is_counted_over_the_window(tmp_path):
     from datetime import datetime, timezone
 
@@ -255,4 +218,4 @@ def test_the_weekly_report_goes_out_even_when_the_rule_only_replay_cannot_be_bui
     told: list = []
     run = WeeklyLearningReport(sessions, Control(sessions), told.append, make_reserve=broken, primary_model="primary")
     assert run() is not None and len(told) == 1
-    assert "Rule-only replay: unavailable" in told[0] and "Critic verdict" in told[0] and "Fallback models answered" in told[0]
+    assert "Rule-only replay: unavailable" in told[0] and "Fallback models answered" in told[0]
