@@ -108,6 +108,26 @@ def test_ticks_become_five_minute_bars_with_volume_deltas():
     assert (second["ts"], second["volume"]) == (at(9, 20), 800)
 
 
+def test_a_bar_takes_the_days_extremes_that_its_ticks_missed():
+    b = BarBuilder()
+    # the 09:15 bar: the first snapshot comes after the open, and the day has already traded 99.0-103.0
+    b.tick("A", at(9, 15, 3), 101.0, 1000, day_open=100.0, day_high=103.0, day_low=99.0)
+    b.tick("A", at(9, 18), 102.0, 1500, day_open=100.0, day_high=103.5, day_low=99.0)  # a new day high between snapshots
+    b.tick("A", at(9, 20, 1), 102.0, 1600, day_open=100.0, day_high=103.5, day_low=99.0)
+    first = b.take(at(9, 20, 2))[0]
+    assert (first["open"], first["high"], first["low"], first["close"]) == (100.0, 103.5, 99.0, 102.0)
+    b.tick("A", at(9, 23), 101.5, 1700, day_open=100.0, day_high=103.5, day_low=98.5)  # a new day low in this bar
+    second = b.take(at(9, 25, 1))[0]
+    assert (second["high"], second["low"]) == (102.0, 98.5)  # the day high did not move: this bar's high is its own
+
+
+def test_without_the_days_range_bars_come_from_the_ticks_alone():
+    b = BarBuilder()
+    b.tick("A", at(9, 15, 3), 101.0, 1000)
+    b.tick("A", at(9, 20, 1), 102.0, 1600)
+    assert (b.take(at(9, 20, 2))[0]["open"], b.take(at(9, 25, 1))[0]["high"]) == (101.0, 102.0)
+
+
 def test_ticks_outside_the_session_are_ignored():
     b = BarBuilder()
     b.tick("A", at(9, 7), 100.0, 10)  # pre-open

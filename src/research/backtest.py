@@ -66,6 +66,8 @@ def simulate(
     min_ticket: float = 0.0,
     partial_at: Optional[float] = None,
     partial_frac: float = 0.5,
+    turn_exit_ma: Optional[int] = None,
+    stop_pct_fn: Optional[Callable[[str, pd.Timestamp], float]] = None,
 ) -> Result:
     """Replay signals through the real risk engine: next-open fills, stop/target levels off the signal-day close.
 
@@ -87,6 +89,13 @@ def simulate(
 
     `min_ticket` skips a buy worth less than this in rupees (a fixed charge per sale makes small positions dear). Research only.
 
+    `turn_exit_ma` (research only): a position bought while its signal-day close was under the 200-day average is sold
+    after a close under its `turn_exit_ma`-day average instead, until a close above the 200-day average returns it to the
+    live exit. Without it such a buy would be sold at once by `trend_exit`.
+
+    `stop_pct_fn(symbol, signal_day)` (research only): the stop distance for that entry, as a fraction, in place of the
+    fixed `limits.stop_loss_pct` (for example a multiple of the stock's ATR). Sizing does not depend on the stop.
+
     `trend_exit` (the live exit, on by default) sells at the next open after a close below the 200-day average, so a
     simulation tests the strategy that is actually running.
 
@@ -98,6 +107,7 @@ def simulate(
     without a bar on a day cannot be traded or stopped that day, and its position is valued at its last known close."""
     engine = RiskEngine(limits, fees=fees)
     ma200 = {sym: df["Close"].astype(float).rolling(200).mean() for sym, df in bars.items()} if trend_exit else {}
+    ma_turn = {sym: df["Close"].astype(float).rolling(turn_exit_ma).mean() for sym, df in bars.items()} if turn_exit_ma else {}
     calendar = sorted(set().union(*[set(df.index) for df in bars.values()]))
     cash, peak, prev_equity = start_equity, start_equity, start_equity
     halted_since = None  # start of the current continuous drawdown halt (see drawdown_pause)
@@ -173,8 +183,9 @@ def simulate(
             entry_price=open_price,
             entry_date=day,
             entry_fee=entry_fee,
-            stop=ref * (1 - limits.stop_loss_pct),
+            stop=ref * (1 - (stop_pct_fn(sym, prev) if stop_pct_fn else limits.stop_loss_pct)),
             target=ref * (1 + limits.take_profit_pct),
+            below200=bool(turn_exit_ma and trend_exit and prev in ma200[sym].index and ref < ma200[sym].loc[prev]),
         )
 
     for i, day in enumerate(calendar):
@@ -190,7 +201,14 @@ def simulate(
                 if not has_bar(sym, day):
                     continue
                 sig = signals.get(sym, {}).get(prev)
-                if (
+                pos_now = positions[sym]
+                if pos_now.get("below200") and prev in ma200[sym].index:
+                    last_close = float(bars[sym].loc[prev, "Close"])
+                    if last_close > ma200[sym].loc[prev]:
+                        pos_now["below200"] = False  # back above the 200-day: the live exit from here on
+                    elif trend_broken(last_close, ma_turn[sym].loc[prev]):
+                        sig = (Action.SELL, 1.0)
+                elif (
                     trend_exit
                     and prev in ma200[sym].index
                     and trend_broken(float(bars[sym].loc[prev, "Close"]), ma200[sym].loc[prev])

@@ -171,6 +171,9 @@ def run_intraday(live: bool) -> None:
             max_daily_loss_pct=settings.intraday_max_daily_loss_pct,
             house_calls_fn=house_calls.current,
             breadth_fn=angel.breadth if angel else None,
+            # the same Angel One entry checks as the other accounts: the market context is recorded with each signal (it
+            # was missing here, so this account's trades could not be split by market) and a trade-to-trade stock is refused
+            context_fn=angel.context if angel else None,
         )
     )
     mode = "PAPER ORDERS (separate intraday accounts)" if live else "DRY RUN (signals only)"

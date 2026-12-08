@@ -1820,3 +1820,66 @@ Same entries as SU7; exit at a profit target or a stop, at most 60 sessions. Log
 
 Small targets cut the winners that pay for the losers (as with the swing targets); +20% only matches the 20-session hold over 10
 years and is worse in the recent market. The time exit stays the better of the two for these entries.
+
+## Swing: also buy stocks turning up from a downtrend (2026-11-23; `scripts/research_swing_turn.py`; the owner's question after OIL): none passed
+Turner: every live filter but the trend test; price just back above a rising 50-day average (under it within 10 sessions) while
+price or the 50-day is still under the 200-day. Turners are sold on a close under the 50-day until they regain the 200-day
+(backtest `turn_exit_ma`). Angel One daily, 2,398 NSE stocks, live configuration and fees. Log `logs/research_swing_turn.log`.
+
+| Variant | Full: return, Sharpe, maxDD (turner trades, their avg) | Last 3y: return, Sharpe, maxDD (turner trades, avg) |
+|---|---|---|
+| live | +99%, 0.48, -53.6% | +178%, 1.57, -33.6% |
+| TR1 ranked together | +212%, 0.72, -51.7% (5, -5.6%) | +68%, 0.86, -36.3% (1, -9.9%) |
+| TR2 up to 3 a day first | +0%, 0.10, -64.0% (414, -0.7%) | +9%, 0.25, -35.5% (223, -2.1%) |
+| TR3 empty slots only | same as live (0 turners) | same as live (0) |
+
+All fail. When turners are actually bought (TR2) they lose on average and crowd out the uptrend leaders; ranked with the live
+list they almost never qualify (weak 12-1 momentum), and there are always enough live candidates to fill the slots. The
+uptrend rule stays.
+
+## Broker house calls scored on Angel One bars, against the Nifty (2026-12-08; first look, not a verdict)
+230 calls first read while still open (Oct 14 - Dec 8, `house_calls.db`), 182 resolved and scored on the intraday engine's saved
+Angel One 5-minute bars (`intraday.db` angel_bars; 29 published before those bars start and 6 without bars are left out).
+Entry at the first bar after publication, exit at the call's stop, target, the broker's BOOK PROFIT or its time limit (the
+rules of `src/data/house_call_score.py`). Costs: 0.21% for Intraday, the real delivery round trip (1.27% at Rs 10,000) for the
+others. Market: the Nifty 50 (Angel One 5-minute index bars) over the same entry-to-exit span.
+
+| Kind | n | Gross | Net | Nifty same span | Excess over the Nifty (t) |
+|---|---|---|---|---|---|
+| BTST buy | 33 | +0.50% | -0.77% | +0.43% | +0.06% (0.2) |
+| Intraday buy | 56 | -0.02% | -0.23% | -0.03% | +0.00% (0.0) |
+| Intraday sell | 28 | +0.09% | -0.12% | -0.14% | +0.23% (1.4) |
+| Momentum buy | 19 | +1.14% | -0.13% | +1.02% | +0.11% (0.1) |
+| Stellar Pick buy | 14 | +0.32% | -0.95% | +1.60% | -1.28% (-1.3) |
+| Swing Trade buy | 32 | +1.42% | +0.16% | +1.17% | +0.25% (0.4) |
+
+No kind shows an edge over the market: what the swing-type calls made is what the Nifty made while they were held, and after
+delivery costs every kind but Swing Trade (+0.16%, t 0.2) loses. Six weeks of a rising market, 14-56 calls a kind: a first look.
+Note: `scripts/score_house_calls.py` reads only one month of Yahoo bars, so a call older than that is entered at the first bar
+Yahoo still has, not at publication, and it charges the intraday cost on delivery calls; this table replaces its numbers.
+
+## Intraday entries near the 52-week high (2026-12-08; `scripts/research_range52w.py`; lead from the live accounts): none passed
+Live: ORB trades in the lower half of their 52-week range lost -0.77% (28), at 80-95% made +1.63% (12); gap-only had the same
+order. On the 8-year Angel One 5-minute bars (200 stocks, 2018-10 to 2026-11, every signal taken, 0.21% costs) there is no such
+order. Mean net a trade by position in the 252-session range (< 0.5 / 0.5-0.8 / 0.8-0.95 / >= 0.95):
+ORB (131,524) -0.20% / -0.23% / -0.23% / -0.24%; ORB leaders on a 60% tape (18,977) -0.15% / -0.17% / -0.13% / -0.02%;
+gap-only (7,639) -0.18% / -0.09% / -0.28% / -0.22%. The pre-declared top-fifth cut fails on every set (its own mean below zero,
+t -4.6 to -21.5; top minus rest -0.03% to +0.07%). The live split was chance; no filter is added.
+
+## Data and robustness fixes (2026-12-08)
+- Live 5-minute bars (src/data/angel.py BarBuilder): ticks are last-price snapshots, so bars missed their extremes; the live 09:15
+  bar of AFCONS, IGIL, HEGAM and DABUR was 0.1-0.3% under the exchange candle and the breakout fired early (the forward report's
+  "entries whose signal is gone on the final bars", 5 of 48). A bar now takes the day's new high or low reached while it forms,
+  and the 09:15 bar the day's open. Rule unchanged; the bars now match the candles the research uses.
+- An in-play stock (added mid-session) is judged only once its Angel One bars are in, not on Yahoo's for the first step.
+- The broker-calls account records the market context with each signal and refuses trade-to-trade stocks (as the others).
+- A rejected OpenRouter key warns at startup instead of stopping the swing bot; analyses fall back to HOLD meanwhile.
+- Gap-only and broker calls' 40% market line checked against the whole-market count (`research_breadth_calibration.py
+  --line 0.40`): the matched line is 37%, within the 5-point margin, so 40% stays.
+
+## Swing stop sized to the stock's ATR (2026-12-08; `scripts/research_swing_atr_stop.py`): none passed, the 15% stop stays
+Stop = 2.5 / 3 / 4 x the 14-day ATR (held within 8-25%), all else live, Angel One daily bars of every NSE stock.
+Full 2017-11..2026-11 (return / Sharpe / maxDD): base +99% / 0.48 / -53.6%; ATR2.5 +51% / 0.33 / -56.4%; ATR3 +97% / 0.47 / -55.0%;
+ATR4 +215% / 0.73 / -47.7%. Last 3 years: base +178% / 1.57 / -33.6%; ATR2.5 +115% / 1.22; ATR3 +91% / 1.02 / -40.2%;
+ATR4 +89% / 1.05 / -37.0%. ATR4's full-period lead is all in 2017-2023 and reverses in the recent market; no variant beats
+the base in both windows, so nothing changes.

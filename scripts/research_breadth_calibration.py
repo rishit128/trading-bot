@@ -10,7 +10,10 @@ Decision (fixed): the whole-market line that lets through the same share of days
 rounded to the nearest 1%. It replaces 60% only if it differs by 5 points or more; otherwise 60% stays. Close-to-close breadth is
 a stand-in for the intraday count; the agreement of A and C (days both above / both below) is printed so it can be judged.
 
-    python scripts/research_breadth_calibration.py"""
+2026-12-08: the same method, unchanged, for gap-only's and broker calls' 40% WEAK_BREADTH line (`--line 0.40`): their checks
+also read the whole market since gaponly-v6 / calls-v3, and that line too was set on a list.
+
+    python scripts/research_breadth_calibration.py [--line 0.40]"""
 
 import json
 import sqlite3
@@ -23,7 +26,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-LINE, MIN_SHIFT = 0.60, 0.05
+LINE, MIN_SHIFT = (float(sys.argv[sys.argv.index("--line") + 1]) if "--line" in sys.argv else 0.60), 0.05
 
 
 def main() -> None:
@@ -52,7 +55,7 @@ def main() -> None:
     c, nc = breadth(change.columns)
     print(f"{change.index[0].date()} .. {change.index[-1].date()}, {len(change)} sessions")
     print(f"A tested set {na} stocks, B live list {nb}, C whole market {nc}")
-    print("\nshare of stocks up on the day:   median   25%    75%   days >= 60%")
+    print(f"\nshare of stocks up on the day:   median   25%    75%   days >= {LINE:.0%}")
     for name, s in (("A tested set", a), ("B live list", b), ("C whole market", c)):
         print(f"  {name:16s}{s.median():8.0%}{s.quantile(0.25):7.0%}{s.quantile(0.75):7.0%}{(s >= LINE).mean():10.0%}")
     share = (a >= LINE).mean()
@@ -60,16 +63,16 @@ def main() -> None:
     rounded = round(matched, 2)
     agree = ((a >= LINE) == (c >= rounded)).mean()
     agree60 = ((a >= LINE) == (c >= LINE)).mean()
-    print(f"\nA >= 60% on {share:.0%} of days; the whole-market level with the same share: {matched:.1%} -> {rounded:.0%}")
-    print(f"days classified alike with A at 60%: whole market at 60% {agree60:.0%}, at {rounded:.0%} {agree:.0%}")
+    print(f"\nA >= {LINE:.0%} on {share:.0%} of days; the whole-market level with the same share: {matched:.1%} -> {rounded:.0%}")
+    print(f"days classified alike with A at {LINE:.0%}: whole market at {LINE:.0%} {agree60:.0%}, at {rounded:.0%} {agree:.0%}")
     gap = (c - a).median()
     print(f"median whole-market minus tested-set breadth: {gap:+.1%}")
     last = pd.DataFrame({"A": a, "B": b, "C": c}).tail(5)
     print("\nlast sessions:\n" + last.map(lambda v: f"{v:.0%}").to_string())
     if round(abs(rounded - LINE) * 100) >= round(MIN_SHIFT * 100):  # whole points: 0.55 - 0.60 is 5, not 4.999
-        print(f"\nDECISION: the whole-market line becomes {rounded:.0%} (60% on the tested set lets through the same days)")
+        print(f"\nDECISION: the whole-market line becomes {rounded:.0%} ({LINE:.0%} on the tested set lets through the same days)")
     else:
-        print(f"\nDECISION: 60% stays (the matched whole-market line {rounded:.0%} is within {MIN_SHIFT:.0%} of it)")
+        print(f"\nDECISION: {LINE:.0%} stays (the matched whole-market line {rounded:.0%} is within {MIN_SHIFT:.0%} of it)")
 
 
 if __name__ == "__main__":

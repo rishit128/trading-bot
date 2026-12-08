@@ -156,14 +156,30 @@ def bar_start(when: datetime) -> datetime:
 class BarBuilder:
     """Turns ticks into 5-minute bars. A bar is complete once its five minutes have passed; its volume is the day's cumulative
     volume at its last tick less that at the previous bar's last tick. Ticks outside 09:15-15:30 (pre-open, closing session)
-    are not part of any bar."""
+    are not part of any bar.
+
+    A tick is a snapshot of the last price, not every trade, so ticks alone miss a bar's extremes (on 2026-11-17..12-01 the
+    live 09:15 bar of AFCONS, IGIL, HEGAM and DABUR had a high 0.1-0.3% under the broker's candle, and the breakout fired
+    against a range that was too low). The quote also carries the day's open, high and low: when the day's high (low) moves
+    while a bar is forming, that new extreme happened in this bar, so the bar's high (low) takes it; the 09:15 bar takes the
+    day's open and the extremes seen at its first tick."""
 
     def __init__(self):
         self.building: Dict[str, dict] = {}  # symbol -> the bar being built
         self.previous_volume: Dict[str, float] = {}  # symbol -> cumulative volume at the end of its last finished bar
         self.finished: List[dict] = []
+        self.day_range: Dict[str, tuple] = {}  # symbol -> the day's (high, low) at its previous tick
 
-    def tick(self, symbol: str, when: datetime, price: float, cumulative_volume: float) -> None:
+    def tick(
+        self,
+        symbol: str,
+        when: datetime,
+        price: float,
+        cumulative_volume: float,
+        day_open: Optional[float] = None,
+        day_high: Optional[float] = None,
+        day_low: Optional[float] = None,
+    ) -> None:
         if not SESSION_START <= when.astimezone(IST).time() < SESSION_END:
             return
         start = bar_start(when)
@@ -174,13 +190,23 @@ class BarBuilder:
             self._finish(symbol)
             bar = None
         if bar is None:
-            bar = self.building[symbol] = {"symbol": symbol, "ts": start, "open": price, "high": price, "low": price}
+            opening = start.astimezone(IST).time() == SESSION_START and symbol not in self.day_range
+            first = day_open if opening and day_open and day_open > 0 else price
+            bar = self.building[symbol] = {"symbol": symbol, "ts": start, "open": first, "high": first, "low": first}
         bar["high"], bar["low"], bar["close"], bar["cum"] = (
             max(bar["high"], price),
             min(bar["low"], price),
             price,
             cumulative_volume,
         )
+        if day_high and day_low and day_high > 0 and day_low > 0:
+            seen = self.day_range.get(symbol)
+            opening = start.astimezone(IST).time() == SESSION_START
+            if (seen is None and opening) or (seen is not None and day_high > seen[0]):
+                bar["high"] = max(bar["high"], day_high)
+            if (seen is None and opening) or (seen is not None and day_low < seen[1]):
+                bar["low"] = min(bar["low"], day_low)
+            self.day_range[symbol] = (day_high, day_low)
 
     def _finish(self, symbol: str) -> None:
         bar = self.building.pop(symbol)
@@ -303,6 +329,9 @@ class AngelStream:
                 datetime.fromtimestamp(stamp / 1000, timezone.utc),
                 price,
                 float(message.get("volume_trade_for_the_day", 0)),
+                (message.get("open_price_of_the_day") or 0) / 100,
+                (message.get("high_price_of_the_day") or 0) / 100,
+                (message.get("low_price_of_the_day") or 0) / 100,
             )
 
     def save(self, now: Optional[datetime] = None) -> int:

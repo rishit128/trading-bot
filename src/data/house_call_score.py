@@ -4,7 +4,7 @@ skipped here because only the winners are left in that list. Each call that was 
 5-minute bars: bought (or, for a sell call, sold short) at the open of the first bar that starts after it was published, and left at its stop,
 its target, its time limit or the broker's own "BOOK PROFIT" exit, whichever comes first (a follower of the call would
 have been told to book then). If one bar touches the stop and either the target or the booking, the stop counts (the
-unfavourable reading). The round-trip cost is the intraday figure for every kind, an approximation."""
+unfavourable reading). The round-trip cost is the intraday one for Intraday calls and the delivery one for the rest."""
 
 import re
 from dataclasses import dataclass
@@ -17,7 +17,17 @@ import pandas as pd
 from src.data.india import IST
 from src.engine.ports import BAR
 
-COST = 0.0021  # round trip, as a fraction (the intraday account's measured figure)
+COST = 0.0021  # Intraday round trip, as a fraction (the intraday account's measured figure)
+# Every other kind is a delivery trade: the account's real plan (0.3% brokerage a side, STT, stamp, DP charge) plus 0.05%
+# slippage a side, at Rs 10,000 a position (1.27%, 2026-12-08). Charging the intraday figure on them flattered them by ~1%.
+DELIVERY_COST = 0.0127
+
+
+def cost_of(kind: str) -> float:
+    """The round-trip cost of following a call of this kind."""
+    return COST if kind == "Intraday" else DELIVERY_COST
+
+
 SQUARE_OFF = dtime(15, 15)
 SWING_KINDS = ("Swing Trade", "Momentum", "Stellar Pick")
 SWING_MAX_SESSIONS = 20
@@ -82,6 +92,8 @@ def score_call(call: Call, bars: pd.DataFrame) -> Outcome:
     exit_price, result = float(later["Close"].iloc[-1]), "OPEN"
     booked = pd.Timestamp(call.booked_at).tz_convert(IST) if call.booked_at and call.booked_price else None
     held = later if limit is None else later[(pd.DatetimeIndex(later.index) + BAR) <= limit]
+    if held.empty:
+        return Outcome("NO_DATA")  # published too late to follow (an intraday call after the square-off): no bar before its limit
     drift = sign * (float(held["Close"].iloc[-1]) / entry - 1)
     for ts, row in later.iterrows():
         hit_stop = row["Low"] <= call.stop if sign > 0 else row["High"] >= call.stop
@@ -97,4 +109,4 @@ def score_call(call: Call, bars: pd.DataFrame) -> Outcome:
         if result != "OPEN":
             break
     gross = sign * (exit_price / entry - 1)
-    return Outcome(result, entry, exit_price, gross, gross - COST, drift, in_zone)
+    return Outcome(result, entry, exit_price, gross, gross - cost_of(call.kind), drift, in_zone)

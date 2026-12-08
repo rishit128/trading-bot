@@ -88,14 +88,17 @@ def critical_failures(results: Sequence[CheckResult]) -> List[CheckResult]:
 def build_checks(
     settings, broker, env: Mapping[str, str], get: Callable = httpx.get, download: Optional[Callable] = None
 ) -> list:
-    """The checks for the configured market. Keys and the broker are critical; market data and Telegram only warn."""
+    """The checks for the configured market. The broker and the stock list are critical; the OpenRouter key, market data and
+    Telegram only warn. A dead AI key does not stop the bot (2026-11-23 it kept the swing bot down for half a day): every
+    analysis then falls back to a HOLD and the pipeline sends "LLM UNAVAILABLE" on Telegram, while the rule-based exits
+    (the 200-day trend exit) and the broker-side stops keep working."""
     if download is None:
         import yfinance as yf
 
         download = yf.download
     label = "built-in paper simulator"
     checks = [
-        ("OpenRouter key", True, lambda: openrouter_check(env.get("OPENROUTER_API_KEY", ""), get)),
+        ("OpenRouter key", False, lambda: openrouter_check(env.get("OPENROUTER_API_KEY", ""), get)),
         ("Broker (" + label + ")", True, lambda: broker_check(broker, label)),
         ("Market data (Yahoo)", False, lambda: market_data_check(download, "^NSEI")),
     ]

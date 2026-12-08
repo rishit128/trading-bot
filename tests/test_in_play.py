@@ -133,3 +133,14 @@ def test_the_whole_market_line_is_fifty_five_percent_and_the_lists_stays_sixty()
     thinner = {**whole, **{f"W{i}": -0.01 for i in range(50, 56)}}  # 50% up
     assert "needs 55%" in st.orb_leaders(scan, DAY, market=thinner)("LEAD")
     assert "needs 60%" in st.orb_leaders(scan, DAY)("LEAD")
+
+
+def test_an_added_stock_still_on_yahoo_bars_waits_for_angel_ones(tmp_path):
+    stocks = {
+        "AAA": make_bars(BREAKOUT, volumes=VOLS).assign(Source="angel"),
+        "NEW": make_bars(BREAKOUT, volumes=VOLS).assign(Source="yahoo"),
+    }
+    eng, broker, *_ = engine(tmp_path, stocks, at(9, 40), prices={s: 101.5 for s in stocks}, extra_fn=lambda: ["NEW"])
+    eng.universe = ["AAA"]
+    assert "entered 1" in eng.step()
+    assert {h["symbol"] for h in broker.holdings()} == {"AAA"}  # NEW is judged on the next step, on Angel One's bars

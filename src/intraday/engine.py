@@ -285,7 +285,13 @@ class IntradayEngine:
         cash = pf.cash
         pending: List[st.Setup] = []  # with split_cash: this scan's setups, bought after the scan
         refusal = None  # worked out at the first setup: most scans find none, and the 09:30 step must not be late
+        angel_in_use = any("Source" in f.columns and (f["Source"] == "angel").all() for f in bars.values())
         for sym, df in bars.items():
+            if angel_in_use and sym in extra and "Source" in df.columns and (df["Source"] != "angel").any():
+                # a stock the in-play scan just added is read from Yahoo until the broker's candles for its morning arrive
+                # (about one step); its 09:15 range differs from the exchange's, and the final-bar check then found the
+                # breakout gone (3 of 5 such entries, 2026-11-17..12-01): judge it on Angel One's bars, one step later
+                continue
             full = len(pf.positions) + entered + len(pending) >= self.max_positions
             if full and not self.record_capped:
                 break

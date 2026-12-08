@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 import pandas as pd
 import pytest
 
-from src.data.house_call_score import COST, Call, booked_price, score_call
+from src.data.house_call_score import COST, DELIVERY_COST, Call, booked_price, score_call
 from src.data.india import IST
 
 
@@ -72,3 +72,24 @@ def test_the_brokers_book_profit_exit_ends_the_call_unless_the_stop_came_first()
 def test_booked_price_reads_the_portal_comment():
     assert booked_price("BOOK PROFIT @7420") == 7420.0 and booked_price("book profit @ 525.35") == 525.35
     assert booked_price("") is None and booked_price("Stoploss Hit") is None
+
+
+def test_a_call_published_after_the_square_off_cannot_be_followed():
+    late = Call(
+        "AAA",
+        "Intraday",
+        "buy",
+        datetime(2026, 10, 21, 15, 20, tzinfo=IST).astimezone(timezone.utc),
+        100.0,
+        100.1,
+        99.0,
+        102.0,
+        None,
+    )
+    assert score_call(late, bars([(100, 100.4, 99.6, 100.0)] * 2, start=(15, 20))).result == "NO_DATA"
+
+
+def test_a_delivery_call_is_charged_the_delivery_cost():
+    swing = call(kind="Swing Trade", stop=95.0, target=104.0, valid_to=date(2026, 10, 21))
+    out = score_call(swing, bars([(100, 100.5, 99.8, 100.2), (100.2, 104.5, 100.1, 104.0)]))
+    assert out.result == "TARGET" and out.net == pytest.approx(0.04 - DELIVERY_COST)

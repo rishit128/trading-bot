@@ -159,12 +159,12 @@ def test_a_rejected_telegram_token_is_reported_without_the_token():
     assert not result.ok and "401" in result.detail and "SECRET-TOKEN-123" not in result.detail
 
 
-def test_build_checks_marks_keys_and_broker_critical_and_covers_the_market():
+def test_build_checks_marks_the_broker_critical_and_covers_the_market():
     india = build_checks(
         Settings(market="india"), FakeBroker(Portfolio(1, 1)), {"OPENROUTER_API_KEY": "k"}, download=lambda *a, **k: None
     )
     assert [(n.split(" (")[0], crit) for n, crit, _ in india] == [
-        ("OpenRouter key", True),
+        ("OpenRouter key", False),  # a dead AI key only warns: analyses fall back to HOLD, exits and stops keep working
         ("Broker", True),
         ("Market data", False),
         ("NSE stock list", True),
