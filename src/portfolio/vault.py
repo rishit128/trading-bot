@@ -1,15 +1,8 @@
-"""Login details for the portal, kept in a secure credential store and nowhere else: not in files, .env, code, logs,
-git, prompts or Telegram. Two backends, chosen by `PORTFOLIO_SECRET_BACKEND` (default `keyring`):
+"""Login details for the portal, kept in the OS credential store (Windows Credential Manager, or the Linux keyring via the
+`keyring` package) and nowhere else: not in files, .env, code, logs, git, prompts or Telegram.
 
-* `keyring` (default, for a Windows PC): Windows Credential Manager, via the `keyring` package.
-* `aws` (for the AWS deployment, where there is no Windows Credential Manager): one JSON secret in AWS Secrets
-  Manager, encrypted at rest with a KMS key, named by `PORTFOLIO_SECRET_NAME` (default
-  `ai-trading-bot/integrated-portfolio`). Needs `boto3` and an IAM role/user allowed
-  `secretsmanager:GetSecretValue`, `PutSecretValue`, `CreateSecret`, `DeleteSecret` on that one secret.
+(The OTP still comes through the trading bot's own Telegram bot, configured in .env.)"""
 
-(The OTP still comes through the trading bot's own Telegram bot, configured in .env, on both backends.)"""
-
-import json
 import os
 import re
 from dataclasses import dataclass, fields
@@ -46,17 +39,8 @@ def problems(values: Dict[str, str]) -> List[str]:
     return [f"{name}: expected {hint}" for name, (pattern, hint) in RULES.items() if not pattern.fullmatch(values.get(name, ""))]
 
 
-def backend_name() -> str:
-    return os.getenv("PORTFOLIO_SECRET_BACKEND", "keyring").strip().lower()
-
-
 def _backend():
-    name = backend_name()
-    if name == "aws":
-        return _AwsSecretsBackend()
-    if name == "keyring":
-        return _KeyringBackend()
-    raise ValueError(f"PORTFOLIO_SECRET_BACKEND must be 'keyring' or 'aws', got {name!r}")
+    return _KeyringBackend()
 
 
 def use_login_session_bus(bus: str = "") -> bool:
@@ -104,50 +88,6 @@ class _KeyringBackend:
                 store.delete_password(SERVICE, f)
             except keyring.errors.PasswordDeleteError:
                 pass
-
-
-class _AwsSecretsBackend:
-    """AWS Secrets Manager: one JSON secret holding all three fields, encrypted at rest by AWS-managed (or your own)
-    KMS key. `boto3` picks up credentials the normal AWS way (an EC2 instance role, in production; `aws configure`,
-    locally), so none of that touches this code."""
-
-    def __init__(self):
-        self.name = os.getenv("PORTFOLIO_SECRET_NAME", SERVICE)
-
-    def _client(self):
-        import boto3
-
-        # No explicit region/credentials here: boto3 resolves them itself (the EC2 instance's role and region, or
-        # `aws configure`'s profile locally), which is the standard, correct way and needs nothing from this code.
-        return boto3.client("secretsmanager")
-
-    def save(self, values: Dict[str, str]) -> None:
-        client = self._client()
-        payload = json.dumps({**self.load(), **values})
-        try:
-            client.put_secret_value(SecretId=self.name, SecretString=payload)
-        except client.exceptions.ResourceNotFoundException:
-            client.create_secret(
-                Name=self.name, SecretString=payload, Description="Integrated India login for the read-only portfolio agent"
-            )
-
-    def load(self) -> Dict[str, str]:
-        client = self._client()
-        try:
-            body = client.get_secret_value(SecretId=self.name)["SecretString"]
-        except client.exceptions.ResourceNotFoundException:
-            return {}
-        try:
-            return {k: v for k, v in json.loads(body).items() if k in values_fields()}
-        except (json.JSONDecodeError, AttributeError):
-            return {}
-
-    def forget(self) -> None:
-        client = self._client()
-        try:
-            client.delete_secret(SecretId=self.name, ForceDeleteWithoutRecovery=True)
-        except client.exceptions.ResourceNotFoundException:
-            pass
 
 
 def values_fields() -> List[str]:

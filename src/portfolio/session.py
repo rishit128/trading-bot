@@ -24,10 +24,6 @@ log = logging.getLogger(__name__)
 PORTAL = "https://webapp.integrated.investments/nv1/"
 
 
-def _no_sandbox() -> bool:
-    return os.getenv("PORTFOLIO_NO_SANDBOX", "false").strip().lower() == "true"
-
-
 def _browser_channel() -> Optional[str]:
     """An installed browser to drive instead of Playwright's own Chromium (e.g. "chrome"), for systems Playwright cannot
     download Chromium for (Ubuntu 20.04). Empty = Playwright's Chromium."""
@@ -110,18 +106,13 @@ class PortalRun:
         try:
             self.profile_dir.mkdir(parents=True, exist_ok=True)
             # A persistent profile keeps the portal's device ID, so each login is not a "new device". Service workers are
-            # blocked because their requests would bypass the guard below. Chromium's own sandbox needs a capability
-            # (CAP_SYS_ADMIN) that a container normally does not have; PORTFOLIO_NO_SANDBOX=true (set in the AWS
-            # deployment's Dockerfile) trades that OS-level sandbox for Docker's own container isolation instead. Off
-            # by default, so a local Windows/Mac run is unaffected.
-            args = ["--no-sandbox", "--disable-setuid-sandbox"] if _no_sandbox() else []
+            # blocked because their requests would bypass the guard below.
             self._ctx = self._pw.chromium.launch_persistent_context(
                 str(self.profile_dir),
                 headless=self.headless,
                 service_workers="block",
                 accept_downloads=False,
                 viewport={"width": 1366, "height": 900},
-                args=args,
                 channel=_browser_channel(),
             )
             self._ctx.route("**/*", self._route)

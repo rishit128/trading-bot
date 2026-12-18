@@ -27,6 +27,7 @@ from sqlalchemy import func, select
 from src.database import PaperAccountRecord, PaperPositionRecord, PaperTradeRecord
 from src.engine.costs import SLIPPAGE, india_delivery_fees
 from src.engine.enums import Action, OrderStatus
+from src.engine.intraday_risk import IntradayLimits
 from src.engine.ports import BAR, Fill, MarketClock, PriceFeed
 from src.engine.risk_engine import Portfolio
 
@@ -177,19 +178,37 @@ class PaperBroker:
             )
         return sorted(out, key=lambda h: h["pnl"], reverse=True)
 
-    def buy_with_bracket(self, symbol: str, qty: int, price: float, stop_pct: float, take_pct: float) -> Fill:
+    def buy_with_bracket(
+        self, symbol: str, qty: int, price: float, stop_pct: float, take_pct: float, *, intraday: Optional[IntradayLimits] = None
+    ) -> Fill:
         """Simulated market buy with slippage and Indian costs; records the stop and target levels."""
         with self._lock:
             quote, quote_bar = self._quote(symbol)
             fill_price = quote * (1 + self.slippage)
-            value = qty * fill_price
-            cost = value + self.fees(Action.BUY, value)
+            stop = round(price * (1 - stop_pct), 2)
+            target = round(price * (1 + take_pct), 2)
             now = self.now_fn()
             with self.sessions() as s:
                 acct = s.get(PaperAccountRecord, 1)
                 if s.get(PaperPositionRecord, symbol) is not None:
                     raise ValueError(f"{symbol}: position already open")
                 self._accrue_interest(acct)  # interest on the balance as it stood until now, before it changes
+                if intraday is not None:
+                    qty = intraday.quantity(
+                        qty,
+                        fill_price,
+                        stop,
+                        target,
+                        quote_bar,
+                        now,
+                        acct.cash,
+                        acct.day_start_equity,
+                        s.scalars(select(PaperPositionRecord)),
+                        self.fees,
+                        self.slippage,
+                    )
+                value = qty * fill_price
+                cost = value + self.fees(Action.BUY, value)
                 if cost > acct.cash:
                     raise ValueError(f"insufficient cash: need {cost:.2f}, have {acct.cash:.2f}")
                 acct.cash -= cost
@@ -198,13 +217,37 @@ class PaperBroker:
                         symbol=symbol,
                         qty=qty,
                         avg_price=fill_price,
-                        stop=round(price * (1 - stop_pct), 2),
-                        target=round(price * (1 + take_pct), 2),
+                        stop=stop,
+                        target=target,
                         opened_at=now,
                         last_checked=now,
                         entry_price_bar=quote_bar,
                     )
                 )
+                s.commit()
+            return Fill(f"paper-{uuid.uuid4().hex[:12]}", OrderStatus.FILLED, qty, fill_price, quote_bar)
+
+    def add_to_position(self, symbol: str, qty: int) -> Fill:
+        """Buy `qty` more of a held position (the core sleeve's top-up; stocks are never topped up): one simulated market buy
+        with slippage and fees, the average price blended, the stop, target and opening date kept. Buy fees are proportional to
+        the value, so the ledger still ties with the blended price."""
+        with self._lock:
+            with self.sessions() as s:
+                if s.get(PaperPositionRecord, symbol) is None or qty < 1:
+                    raise ValueError(f"{symbol}: no position to add {qty} to")
+            quote, quote_bar = self._quote(symbol)
+            fill_price = quote * (1 + self.slippage)
+            value = qty * fill_price
+            cost = value + self.fees(Action.BUY, value)
+            with self.sessions() as s:
+                acct = s.get(PaperAccountRecord, 1)
+                pos = s.get(PaperPositionRecord, symbol)
+                self._accrue_interest(acct)
+                if cost > acct.cash:
+                    raise ValueError(f"insufficient cash: need {cost:.2f}, have {acct.cash:.2f}")
+                acct.cash -= cost
+                pos.avg_price = (pos.qty * pos.avg_price + value) / (pos.qty + qty)
+                pos.qty += qty
                 s.commit()
             return Fill(f"paper-{uuid.uuid4().hex[:12]}", OrderStatus.FILLED, qty, fill_price, quote_bar)
 

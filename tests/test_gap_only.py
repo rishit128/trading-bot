@@ -202,11 +202,6 @@ def test_telegram_shows_the_gap_only_account(tmp_path):
     assert handle_command("/gapgo", None, None, settings, gaponly=broker) == HELP  # the removed account's command is unknown now
 
 
-def test_the_docker_image_keeps_the_gap_only_account_on_the_data_volume():
-    text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "ENV GAPONLY_DATABASE_URL=sqlite:////data/gaponly.db" in text and "GAPGO" not in text
-
-
 # -- the refusals ------------------------------------------------------------------------------------------------------------
 def test_a_refused_gap_is_recorded_not_bought_and_only_a_setup_pays_for_the_count(tmp_path):
     bars = {"AAA": with_previous_session(make_bars(BREAKOUT, volumes=VOLS), 98.0)}

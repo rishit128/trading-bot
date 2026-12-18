@@ -63,6 +63,6 @@ changes. If it is ever replaced by plain functions, `test_characterization` pins
 6. **One answer per stock per bar**: the recorded decision is reused across cycles and restarts (a noisy model flipping
    HOLD → BUY on a repeated question once caused a buy on the flip).
 7. **Research agents cannot change live settings**: nothing under `research/`, `ops/` or `learning/` is imported by production
-   code, and a deploy never overwrites the server's `.env`.
+   code, and code updates never overwrite your `.env`.
 8. **The AI is not backtested on past dates**: it knows how those dates ended, so the result would be meaningless. It is
    evaluated forward only.

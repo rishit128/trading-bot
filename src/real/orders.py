@@ -120,11 +120,24 @@ class AngelOrders:
             last = self.state(order_id)
         return last
 
+    def _read(self, call: Callable[[], Any], tries: int = 3) -> dict:
+        """One read-only broker call, retried after a pause when Angel One's rate limit answers with plain text (its holdings
+        and positions calls allow about one a second)."""
+        for attempt in range(tries):
+            try:
+                return call() or {}
+            except Exception as e:
+                if attempt == tries - 1:
+                    raise
+                log.info("Angel One read retried after %s", type(e).__name__)
+                self.sleep(1.5)
+        return {}
+
     def broker_qty(self, symbol: str) -> int:
         """Shares of `symbol` the Angel One account really has: demat holdings (settled and T1) plus today's delivery buys
         less today's delivery sells. Raises when either list cannot be read, so a sell is never sized on a guess."""
         api, name = self.api_fn(), f"{symbol}-EQ"
-        held_reply, pos_reply = api.holding() or {}, api.position() or {}
+        held_reply, pos_reply = self._read(api.holding), self._read(api.position)
         if not held_reply.get("status") or not pos_reply.get("status"):
             raise RuntimeError(f"holdings not read: {held_reply.get('message') or pos_reply.get('message')}")
         qty = sum(

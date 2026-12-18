@@ -17,6 +17,7 @@ def account_db(tmp_path, monkeypatch, trades=(), equity=(), initial_cash=25_000.
         con.execute("create table intraday_signals (system_version, outcome, day, final_signal)")
         con.execute("create table equity_history (created_at, equity)")
         con.execute("create table paper_account (initial_cash)")
+        con.execute("create table capital_additions (added_at, amount)")
         con.execute("create table decisions (strategy_version, final_action, created_at)")
         con.executemany("insert into paper_trades values (?, ?, ?, ?, ?, ?)", trades)
         con.executemany("insert into equity_history values (?, ?)", equity)
@@ -48,6 +49,25 @@ def test_the_swing_account_is_costed_at_delivery_fees_and_set_next_to_the_index(
     report.report("swing", report.Account("acct.db", "swing-v6", 0.03, None, "", False, "2026-12-01"))
     flat = net_return(100.0, 100.0, 22, india_delivery_fees)
     assert f"1 trades, mean net {flat:+.3%}" in capsys.readouterr().out and flat == pytest.approx(-0.02, abs=0.0002)
+
+
+def test_two_additions_are_each_set_against_the_index_from_their_own_day(tmp_path, monkeypatch, capsys):
+    days = pd.bdate_range("2026-09-28", periods=30)
+    nifty = pd.Series([100.0 + i for i in range(30)], index=days.tz_localize("Asia/Kolkata"))
+    monkeypatch.setattr(report, "load_index_close", lambda symbol, years: nifty)
+    equity = [(f"{d.date()} 04:00:00", 20_000.0) for d in days[:10]]
+    equity += [(f"{d.date()} 04:00:00", 25_000.0) for d in days[10:20]]  # Rs 5,000 added on the 11th day
+    equity += [(f"{d.date()} 04:00:00", 50_000.0) for d in days[20:]]  # Rs 25,000 added on the 21st day
+    db = account_db(tmp_path, monkeypatch, equity=equity, initial_cash=50_000.0)
+    with sqlite3.connect(db) as con:
+        con.executemany(
+            "insert into capital_additions values (?, ?)",
+            [(f"{days[10].date()} 04:00:00", 5_000.0), (f"{days[20].date()} 04:00:00", 25_000.0)],
+        )
+    report.against_the_index(db)
+    in_index = 20_000 * 129 / 100 + 5_000 * 129 / 110 + 25_000 * 129 / 120 - 50_000
+    out = capsys.readouterr().out
+    assert "on Rs 50,000 put in: account Rs +0 (+0.0%)" in out and f"Nifty 50 Rs {in_index:+,.0f}" in out
 
 
 # -- the ETF rotation research script: its pure parts -------------------------------------------------------------------------

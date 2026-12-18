@@ -320,6 +320,7 @@ def build_news_engine(settings, universe, bars, notify, live: bool, angel: Optio
         universe_source=f"news universe: top {len(symbols)} by traded value, price >= Rs 100, >= Rs 50 cr a day",
         risk_pct=settings.intraday_risk_pct,
         max_position_pct=settings.intraday_max_position_pct,
+        max_daily_loss_pct=min(NewsEngine.max_daily_loss_pct, settings.intraday_max_daily_loss_pct),
         universe_fn=news_universe.symbols,
         context_fn=angel.context if angel else None,
     )

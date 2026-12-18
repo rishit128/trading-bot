@@ -34,7 +34,7 @@ from src.research.significance import units_needed  # noqa: E402
 from src.versions import CALLS_VERSION, GAPONLY_VERSION, INTRADAY_VERSION, NEWS_VERSION, STRATEGY_VERSION  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-FREEZE = "2026-11-04"  # the first full session under the frozen versions (the 09:30 feed fix and the trade-to-trade check)
+FREEZE = "2026-12-21"  # earliest full session for the new intraday risk rules
 MIN_DATES, T_GO, DRIFT_Z, VANISH_SHARE = 30, 2.0, -2.0, 0.10
 
 
@@ -50,34 +50,11 @@ class Account:
 
 
 ACCOUNTS = {
-    "orb": Account(
-        "intraday.db",
-        INTRADAY_VERSION,
-        0.0025,
-        -0.0009,
-        "orb-v7 on the Angel One bars of 2026, 2,110 signals (orb-v8/v9 add the whole market's movers, untested)",
-        True,
-        "2026-11-17",
-    ),
-    "gaponly": Account(
-        "gaponly.db",
-        GAPONLY_VERSION,
-        0.0025,
-        0.0044,
-        "replay of 68 sessions, 151 trades, the sample the rule came from",
-        True,
-        "2026-11-13",
-    ),
-    "news": Account("news.db", NEWS_VERSION, 0.0025, None, "no backtest (needs results history)", True),
-    "calls": Account(
-        "broker_calls.db",
-        CALLS_VERSION,
-        0.0025,
-        -0.0003,
-        "first look at 15 BUY calls on saved Angel One bars",
-        True,
-        "2026-11-13",
-    ),
+    # Historical benchmarks used different sizing and fill rules.
+    "orb": Account("intraday.db", INTRADAY_VERSION, 0.0025, None, "", True),
+    "gaponly": Account("gaponly.db", GAPONLY_VERSION, 0.0025, None, "", True),
+    "news": Account("news.db", NEWS_VERSION, 0.0025, None, "", True),
+    "calls": Account("broker_calls.db", CALLS_VERSION, 0.0025, None, "", True),
     "swing": Account("trading.db", STRATEGY_VERSION, 0.03, 0.081, "10-year live-configuration backtest", False, "2026-11-16"),
 }
 
@@ -107,7 +84,8 @@ def clustered(per_trade: pd.Series, days: pd.Series) -> tuple[float, float, pd.S
 
 def against_the_index(db: Path) -> None:
     """The swing account's profit next to what the same money, put in on the same days, would have made in the Nifty 50. Money
-    added later (the budget was raised once) shows as the one jump in equity that matches initial_cash less the first equity."""
+    added later is read from the `capital_additions` table (the budget was raised on 2026-10-16 and 2026-12-09); a database
+    without it falls back to the one jump in equity that matches initial_cash less the first equity."""
     equity = _read(db, "select created_at as at, equity from equity_history order by created_at")
     paid_in = _read(db, "select initial_cash from paper_account")["initial_cash"]
     if len(equity) < 2 or paid_in.empty:
@@ -127,13 +105,23 @@ def against_the_index(db: Path) -> None:
     def level(day: pd.Timestamp) -> float:
         return float(index.loc[:day].iloc[-1]) if len(index.loc[:day]) else float(index.iloc[0])
 
-    first, added = float(equity["equity"].iloc[0]), float(paid_in.iloc[0]) - float(equity["equity"].iloc[0])
+    first = float(equity["equity"].iloc[0])
     in_index = first * level(days[-1]) / level(days[0])
-    step = equity["equity"].diff()
-    if added > 0.01 * first and abs(step.max() - added) < 0.2 * added:
-        in_index += added * level(days[-1]) / level(days[int(step.idxmax())])
+    try:
+        additions = _read(db, "select added_at as at, amount from capital_additions order by added_at")
+    except Exception:  # an older database has no such table
+        additions = pd.DataFrame(columns=["at", "amount"])
+    if len(additions):
+        added = float(additions["amount"].sum())
+        for at, amount in zip(pd.DatetimeIndex(additions["at"]).normalize(), additions["amount"]):
+            in_index += float(amount) * level(days[-1]) / level(max(at, days[0]))
     else:
-        added = 0.0
+        added = float(paid_in.iloc[0]) - first
+        step = equity["equity"].diff()
+        if added > 0.01 * first and abs(step.max() - added) < 0.2 * added:
+            in_index += added * level(days[-1]) / level(days[int(step.idxmax())])
+        else:
+            added = 0.0
     put_in = first + added
     print(
         f"since {days[0].date()} on Rs {put_in:,.0f} put in: account Rs {equity['equity'].iloc[-1] - put_in:+,.0f} "

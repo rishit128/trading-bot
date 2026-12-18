@@ -10,5 +10,5 @@ start() {  # $1 = log file, rest = arguments to main.py
   HEARTBEAT_FILE="logs/heartbeat-${log%.log}" nohup ./venv/bin/python -u main.py "$@" >> "logs/$log" 2>&1 &  # read by scripts/watchdog.py
   echo "started: $*"
 }
-start bot.log --loop 30 --live --holdout  # same flags as the AWS deployment had
+start bot.log --loop 30 --live --holdout
 start intraday.log --intraday --live

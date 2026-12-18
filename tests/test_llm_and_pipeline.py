@@ -103,7 +103,7 @@ class FakeBroker:
         self._portfolio = portfolio
         self.market_open = market_open
         self.open_orders = set(open_orders)
-        self.buys, self.sells = [], []
+        self.buys, self.sells, self.adds = [], [], []
 
     def portfolio(self):
         return self._portfolio
@@ -121,6 +121,10 @@ class FakeBroker:
     def sell(self, symbol, qty):
         self.sells.append((symbol, qty))
         return Fill("oid-2", "accepted")
+
+    def add_to_position(self, symbol, qty):
+        self.adds.append((symbol, qty))
+        return Fill("oid-3", "accepted")
 
 
 def make_pipeline(
@@ -519,6 +523,10 @@ def test_the_core_sleeve_buys_etfs_toward_their_share_and_is_never_analysed(tmp_
     broker._portfolio = Portfolio(100_000.0, 100_000.0, {}, {}, 100_000.0)
     pipe.open_cycle()
     assert broker.buys[0][:2] == ("ETF", 150) and broker.buys[0][3:] == (0.90, 10.0)
+    # a held ETF well under its target is topped up through add_to_position, not a second bracket buy
+    broker._portfolio, broker.buys = Portfolio(100_000.0, 100_000.0, {"ETF": 5_000.0}, {"ETF": 50}, 100_000.0), []
+    pipe.open_cycle()
+    assert broker.adds == [("ETF", 100)] and broker.buys == []
 
 
 class BrokerWithHistory(FakeBroker):

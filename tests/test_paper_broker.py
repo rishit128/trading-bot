@@ -541,3 +541,22 @@ def test_each_fill_records_the_bar_its_price_came_from():
         [trade] = s.scalars(select(PaperTradeRecord))
     assert trade.reason == "STOP" and trade.entry_price_bar.replace(tzinfo=timezone.utc) == t0
     assert trade.exit_price_bar.replace(tzinfo=timezone.utc) == hit
+
+
+def test_a_held_etf_is_topped_up_at_a_blended_price_and_the_ledger_still_ties(tmp_path):
+    """The core sleeve's top-up: buy_with_bracket refuses an open position, add_to_position adds to it (2026-12-09 bug:
+    after the account grew to Rs 50,000 every top-up of NIFTYBEES failed with "position already open")."""
+    from src.ops.reconciliation import reconcile_paper
+
+    broker, feed, _, _, sessions = make(tmp_path, fees=india_delivery_fees, prices={"AAA": 100.0})
+    broker.buy_with_bracket("AAA", 10, 100.0, 0.90, 10.0)
+    with pytest.raises(ValueError, match="already open"):
+        broker.buy_with_bracket("AAA", 5, 100.0, 0.90, 10.0)
+    feed.prices["AAA"] = 130.0
+    fill = broker.add_to_position("AAA", 5)
+    with sessions() as s:
+        pos = s.get(PaperPositionRecord, "AAA")
+        assert (pos.qty, round(pos.avg_price, 2), pos.stop) == (15, 110.0, 10.0)  # (10 x 100 + 5 x 130) / 15; stop kept
+    assert fill.filled_qty == 5 and not [f for f in reconcile_paper(sessions)["findings"] if "cash" in f]
+    with pytest.raises(ValueError, match="no position"):
+        broker.add_to_position("BBB", 1)

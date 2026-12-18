@@ -292,10 +292,10 @@ def test_ci_runs_every_quality_gate_on_the_pinned_python():
     root = Path(__file__).resolve().parent.parent
     jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
     runs = {name: " | ".join(s["run"] for s in job["steps"] if "run" in s) for name, job in jobs.items()}
-    assert set(jobs) == {"quality", "test", "security", "docker"}
+    assert set(jobs) == {"quality", "test", "security"}
     assert all(w in runs["quality"] for w in ("ruff check", "ruff format --check", "mypy"))
     assert "pytest" in runs["test"] and "--cov-fail-under" in runs["test"]
-    assert "bandit" in runs["security"] and "pip_audit" in runs["security"] and "docker build" in runs["docker"]
+    assert "bandit" in runs["security"] and "pip_audit" in runs["security"]
     for name in ("quality", "test", "security"):  # the same Python as the production image
         assert any(s.get("with", {}).get("python-version") == "3.13" for s in jobs[name]["steps"])
     dev = (root / "requirements-dev.txt").read_text(encoding="utf-8")

@@ -10,12 +10,12 @@ folders, and [dependency-map](dependency-map.md) for who imports whom.
 
 ## What runs
 
-| Process (Docker service) | Command | What it does |
+| Process | Command | What it does |
 | --- | --- | --- |
 | `trading-bot` | `main.py --loop 30 --paper-orders --holdout` | The **swing** bot: every 30 minutes while the market is open, scan the NSE, analyse the best candidates with the AI, decide, size, and place paper orders. Also serves the Telegram commands and the daily/weekly learning jobs. |
 | `intraday-bot` | `main.py --intraday --paper-orders` | Three **intraday** paper strategies stepped together every 5 minutes, each in its own account: the opening-range breakout (ORB) and gap-only, beside the news-catalyst and broker-calls accounts. Only the news account uses the AI. |
 
-Each account has its own SQLite database on the shared `/data` volume: `trading.db`, `intraday.db`,
+Each account has its own SQLite database in the project folder: `trading.db`, `intraday.db`,
 `gaponly.db`, `news.db`, `broker_calls.db` ([database](../database.md)). Accounts never mix.
 
 ## The packages
@@ -69,7 +69,7 @@ engine and every research script, so what is tested is what trades.
 ## Where state lives
 
 - **Databases** (above): decisions, orders, positions, trades, equity history, signals, the bars archive.
-- **Heartbeat files** (`/data/heartbeat-*`): each loop's latest cycle outcome, read by the container health check.
-- **Cache** (`/data/cache`): the Nifty and VIX series for the AI's market context.
+- **Heartbeat files** (`logs/heartbeat-*`): each loop's latest cycle outcome, read by the watchdog.
+- **Cache** (`research_cache`): the Nifty and VIX series for the AI's market context.
 - **Settings**: environment variables read once into `config.Settings`; the `.env` is one folder above the project
   (`/home/rishit/trading bt/.env`) and is never committed.

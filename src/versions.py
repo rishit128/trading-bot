@@ -60,7 +60,9 @@ STRATEGY_VERSION = "swing-v8"
 #   orb-v9 (2026-11-17): orb-v8 with the market line matched to the whole-market count: 55% of all NSE stocks up (60% when
 #           only the list can be read). Small caps are up less often than the ~200 tested stocks, so 60% of the whole market
 #           refused days the test let through (scripts/research_breadth_calibration.py: 55% lets through the same 35% of days).
-INTRADAY_VERSION = "orb-v9"
+# 2026-12-18 local change for all four accounts. Check quote time, cap size at the simulated fill including
+# both fees and stop slippage, and reserve all open stops against each account's daily loss budget.
+INTRADAY_VERSION = "orb-v10"
 # The gap-only paper strategy (its own account): a gap >= 2%, bought on the 09:30 close with no breakout. (The gap-and-go account,
 # a gap plus a breakout by 10:30, ran as gapgo-v1 to v3 and was removed on 2026-11-09.)
 # gaponly-v2: v1 plus the universe and Angel One entry checks of orb-v4 (bumped 2026-10-26).
@@ -72,15 +74,15 @@ INTRADAY_VERSION = "orb-v9"
 # gaponly-v6 (2026-11-12, the owner's decision: use the market details the bot already has; NOT proven): no entry while under 40%
 # of the scanned stocks are above their previous close (a weak market), nor in a stock whose sector is down on the day.
 # In the account's own record the weak-market days lost -0.86% a trade (20 trades, 5 days) against -0.19% on strong days.
-GAPONLY_VERSION = "gaponly-v6"
+GAPONLY_VERSION = "gaponly-v7"
 # The news-catalyst paper strategy (its own account): a material exchange filing, read by the AI, traded long by fixed
 # rules (src.news.strategy).
-NEWS_VERSION = "news-v5"  # v5: v4 plus the trade-to-trade check of orb-v5; v2: gap floor 0% (was +2%), live order-book veto; v3: rule A until 12:00, filings after 14:30 roll over, no entry into an F&O short build-up; v4: rule A holds its stop within 0.6-3% instead of refusing the setup, no order-book balance veto (the spread veto stays)
+NEWS_VERSION = "news-v6"  # v5: v4 plus the trade-to-trade check of orb-v5; v2: gap floor 0% (was +2%), live order-book veto; v3: rule A until 12:00, filings after 14:30 roll over, no entry into an F&O short build-up; v4: rule A holds its stop within 0.6-3% instead of refusing the setup, no order-book balance veto (the spread veto stays)
 # The broker-calls paper account (its own account, Rs 30,000): the broker's Intraday BUY calls, followed (src.intraday.calls).
 # calls-v2 (2026-11-06): 3 positions sharing Rs 28,000 of the Rs 30,000, about Rs 9,333 each (was the shared 5 x 20%).
 # calls-v3 (2026-11-12, the owner's decision; NOT proven): a call is not followed while under 40% of stocks are above their
 # previous close (the regime's live breadth): a long against a falling market.
-CALLS_VERSION = "calls-v3"
+CALLS_VERSION = "calls-v4"
 
 VERSIONS = {
     "feature": FEATURE_VERSION,

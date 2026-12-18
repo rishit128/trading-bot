@@ -1,6 +1,6 @@
 """The broker-calls account: what it buys, what it refuses, and how it leaves."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pandas as pd
@@ -45,6 +45,7 @@ def setup(tmp_path, calls, data=None, cash=CALLS_CASH, **kw):
     feed, clock = FakeFeed({s: float(d["Close"].iloc[-1]) for s, d in data.items()}), FakeClock()
     clock.day = DAY
     now = [NOW.astimezone(timezone.utc)]
+    feed.last_quote = lambda symbol: (feed.last_price(symbol), now[0] - timedelta(minutes=5))
     broker = PaperBroker(
         make_session_factory(f"sqlite:///{tmp_path / 'c.db'}"),
         feed,
@@ -82,7 +83,7 @@ def test_an_open_intraday_buy_call_is_bought_at_the_calls_stop_and_target(tmp_pa
     assert held["symbol"] == "AAA" and held["qty"] == 93 and held["stop"] == 99.0  # Rs 28,000 / 3 at Rs 100
     row = signals(broker)["AAA"]
     assert (
-        row.outcome == "ENTERED" and row.system_version == "calls-v3" and row.target == 102.0 and row.house_call == "Intraday buy"
+        row.outcome == "ENTERED" and row.system_version == "calls-v4" and row.target == 102.0 and row.house_call == "Intraday buy"
     )
     assert "broker's Intraday call" in messages[0] and "breakout" not in messages[0]
 

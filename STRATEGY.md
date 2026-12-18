@@ -12,7 +12,7 @@ The server's own `.env` overrides some code defaults; both are shown.
 
 | | Code default | Live on the server |
 |---|---|---|
-| Paper account (each of four) | Rs 1,000,000 | **Rs 25,000** |
+| Paper account (each of four) | Rs 1,000,000 | **Rs 25,000** (swing: **Rs 50,000** since 2026-12-09) |
 | Swing position size | 5% of equity | **8.8%** |
 | Most invested in swing | 80% | **90%** |
 | Open swing positions | 10 | **15** |
@@ -814,6 +814,71 @@ their starting balance became Rs 25,000, so returns still measure against what w
 later the same day, because ten ~Rs 1,000 positions left the account about 40% invested while the slots were full. The stop
 and the intraday limits (0.5% risk, 20% cap, 5 positions) are unchanged; intraday sizing is by stop distance, so it scales
 with equity without a setting. Results before this date were measured on Rs 20,000 and are not directly comparable.
+
+## Swing paper account raised from Rs 25,000 to Rs 50,000 (2026-12-09, at the owner's request)
+Not a strategy change: the swing account (`trading.db`) received Rs 25,000 of cash, added to `cash` and to `initial_cash`
+together so the ledger still ties and the return still measures against what was put in (the account was flat, equity
+Rs 24,996 on Rs 25,000, so the return stayed at about 0%). Today's start-of-day equity and last mark moved by the same
+amount, so the day shows no gain and the daily-loss rule is not confused. A backup of the database before the change is
+`backups/trading-before-50k-2026-12-09.db`. The two additions (Rs 5,000 on 2026-10-16, Rs 25,000 today) are recorded in the
+new `capital_additions` table, which `scripts/forward_test_report.py` reads to set the account against the Nifty 50 on the
+money actually in on each date (the equity history shows each as one jump, so measure swing from its trades, not from
+that curve). `PAPER_INITIAL_CASH` stays 25000 in `.env`: it only seeds a new account, and the intraday accounts share it.
+No sizing setting changed: 8.8% of the larger equity is about Rs 4,400 a position (was Rs 2,200), at most 90% invested,
+so about 10 full-size positions. The 14 positions held today keep their smaller size, so the extra cash is deployed as
+they exit and new buys are sized at the new equity. `scripts/shadow_report.py` now costs the record-only tests on Rs 4,400
+(`LIVE_POSITION`), where the delivery fees weigh less than on Rs 2,200 (the depository charge is flat). The research
+results above were run at Rs 25,000 and are not re-run; the minimum-ticket test (V6b) already covered Rs 50,000. The
+independent holdout reserve seeds from `initial_cash`, so it now replays the approved decisions on Rs 50,000 from the
+first day: its percentages stay comparable, its rupee figures do not match the account's before today.
+
+**Position limit raised 15 to 20 the same day.** The account bought CPPLUS at 14:32 (1 share, Rs 4,551), which filled the 15th slot,
+and every later BUY (24 stocks at the 15:02 cycle) was refused with "max open positions reached (15)" while Rs 22,956 of cash
+sat idle: 14 of the 15 positions are the old Rs 700 to 2,400 ones. In steady state the limit does not bind at Rs 50,000: full-size
+positions are about Rs 4,400 and the 90% exposure cap allows about 10 of them, as the cap did at Rs 25,000. So 20 slots only
+lets the account fill the 90% cap while the small positions are still open; they leave by the trend exit and the stop as before.
+Exposure, position size, stop and exit rules are unchanged. Not backtested separately: the earlier sizing test (15 x 8.8%
+against 8 x 11% to 4 x 22%) varied slots and size together, and the exposure cap decides here.
+
+**Core sleeve top-up bug (fixed the same day).** The 25% ETF sleeve buys toward its target share, but the paper broker refuses a
+second buy of a held stock, so every top-up of NIFTYBEES failed with "position already open" (14:32 and 15:02 cycles). It could
+not happen before: at Rs 25,000 the missing amount was under the sleeve's Rs 1,500 minimum buy. `PaperBroker.add_to_position`
+now adds to a held ETF at a blended average price (buy fees are proportional, so the ledger still ties; stocks are still never
+topped up). At Rs 50,000 the sleeve buys about Rs 3,200 of NIFTYBEES and Rs 5,100 of MID150BEES toward Rs 5,000 and Rs 7,500.
+
+### Sizing at Rs 50,000 (2026-12-09; `scripts/research_swing_sizing50k.py`, rules and gate declared in the script first)
+The stock part alone (Rs 32,500: 90% invested less the 25% sleeve), live configuration on Angel One daily bars of all NSE
+stocks, only the number of stocks and each one's share changing. Sharpe / worst drawdown:
+
+| Stocks x share | Full 2017-2026 | Last 5 years | Last 3 years | Avg position (full) | Fees (full) |
+|---|---|---|---|---|---|
+| 4 x 24.2% | 0.72 / -62% | 1.11 / -64% | 1.31 / -43% | 13,744 | 1.13% |
+| 5 x 19.4% | 0.79 / -50% | 0.92 / -49% | 1.58 / -46% | 12,524 | 1.15% |
+| 6 x 16.2% | 1.01 / -46% | 1.25 / -41% | 1.20 / -39% | 11,656 | 1.18% |
+| **7 x 13.5% (live)** | **0.86 / -51%** | **1.09 / -41%** | **1.13 / -37%** | 7,658 | 1.27% |
+| 8 x 12.1% | 0.78 / -46% | 1.18 / -40% | 1.20 / -34% | 5,511 | 1.39% |
+| 10 x 9.7% | 0.92 / -45% | 1.28 / -33% | 1.19 / -35% | 5,260 | 1.42% |
+| 12 x 8.1% | 0.58 / -55% | 0.96 / -34% | 0.85 / -43% | 2,672 | 1.84% |
+| 15 x 6.5% | 0.75 / -49% | 1.10 / -38% | 1.02 / -37% | 2,820 | 1.80% |
+
+**No variant passed; the live sizing stays.** 10 x 9.7% was the only one to beat the base in all three windows (Sharpe +0.06,
++0.19, +0.06, shallower drawdowns), but both its neighbours fell below the base over the full period, the sign of a lucky draw
+rather than a real optimum. Results zigzag from one size to the next, so no size is reliably best. What is consistent: 12 and
+15 small positions are worst, paying 1.7-1.9% in fees against 1.1-1.3% for 4-7 bigger ones (the flat depository charge), which is
+what the live account paid on its Rs 1,278 average (1.82%). So the account should hold about 7 stocks of about Rs 4,400 and not
+more, smaller ones. `MAX_OPEN_POSITIONS=20` only lets the old small positions coexist with new full-size ones until they leave;
+the 90% cap holds the account to about 7 stocks plus the sleeve.
+
+### The real account: Rs 20,000 copying the Rs 50,000 paper account (2026-12-09, at the owner's request; off until REAL_TRADING=on)
+The real Angel One account will copy the swing paper account at a fixed ratio, REAL_BUDGET / the paper capital = 20,000 /
+50,000 = 0.4: real shares are paper shares x 0.4 to the nearest share, so each real position is the same share of Rs 20,000 as
+the paper one is of Rs 50,000 and the two accounts move in step in percent. The index ETFs are copied too (about Rs 2,000
+NIFTYBEES and Rs 3,000 MID150BEES at their targets). The money in real positions never exceeds Rs 20,000 at cost, whatever else
+the Angel One account holds. A deposit into the paper account lowers the ratio, and the real account is trimmed to it.
+What 0.4 costs: a real stock position is about Rs 1,760 (8.8% of Rs 20,000), where a delivery round trip costs 2.27% in fees
+(the flat Rs 23.60 depository charge per sale) against 1.47% on the paper's Rs 4,400; the sizing test above found
+positions this small consistently worst. And a stock whose price is over about Rs 2,900 (one paper share) rounds to no real
+share and is skipped (told on Telegram), so the real account will miss some of the paper account's trades and drift from it.
 
 ## Market pulse: join the sectors that are surging today (2026-10-16, swing-v3, technical-v12; NOT backtested)
 Prompted by the IT stocks rallying 8-15% in a month while the screener could not see them: the long-term filter wants price

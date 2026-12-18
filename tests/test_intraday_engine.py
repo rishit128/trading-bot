@@ -11,6 +11,7 @@ from sqlalchemy import select
 from src.data.angel_quotes import EntryContext
 from src.data.india import IST
 from src.database import IntradaySignalRecord, IntradayUniverseRecord, PaperTradeRecord, make_session_factory
+from src.engine.costs import intraday_fees
 from src.engine.paper_broker import PaperBroker
 from src.intraday import strategy as st
 from src.intraday.engine import IntradayEngine
@@ -21,6 +22,7 @@ from tests.test_paper_broker import FakeClock, FakeFeed
 def engine(tmp_path, bars, now_ist, live=True, prices=None, cash=1_000_000.0, db="i.db", **engine_kw):
     feed, clock = FakeFeed({"AAA": 101.5} if prices is None else prices), FakeClock()
     now = [now_ist.astimezone(timezone.utc)]
+    feed.last_quote = lambda symbol: (feed.last_price(symbol), now[0] - timedelta(minutes=5))
     broker = PaperBroker(
         make_session_factory(f"sqlite:///{tmp_path / db}"),
         feed,
@@ -132,6 +134,7 @@ def test_no_entries_before_the_opening_range_completes_or_when_the_market_is_clo
 def session(tmp_path, symbols=("AAA",), prices=None, now_ist=None, **engine_kw):
     feed, clock = FakeFeed(prices or {s: 101.5 for s in symbols}), FakeClock()
     now = [(now_ist or at(9, 45)).astimezone(timezone.utc)]
+    feed.last_quote = lambda symbol: (feed.last_price(symbol), now[0] - timedelta(minutes=5))
     broker = PaperBroker(
         make_session_factory(f"sqlite:///{tmp_path / 'day.db'}"),
         feed,
@@ -228,7 +231,8 @@ def test_the_daily_loss_limit_blocks_new_entries_after_a_losing_stop(tmp_path):
     )
     eng.universe = ["AAA"]  # enter only AAA first, leaving BBB for after the loss
     eng.step()
-    tape(feed, "AAA", at(10, 0), 100.0, 100.1, 98.5, 98.6)
+    # A normal stop now fits inside the budget. Gap through the stop to exercise the daily halt.
+    tape(feed, "AAA", at(10, 0), 98.8, 100.1, 98.5, 98.6)
     now[0] = at(10, 5).astimezone(timezone.utc)
     eng.universe = ["AAA", "BBB"]
     assert eng.step() == "daily loss limit reached: no new entries"
@@ -529,3 +533,46 @@ def test_the_orb_v6_account_scans_from_09_20_on_the_09_15_bar(tmp_path):
         tmp_path, {"AAA": bars}, at(9, 18), db="early.db", find_setup=st.find_orb_setup, entry_from=st.ORB_ENTRY_FROM
     )
     assert early.step() == "waiting for the opening range"
+
+
+def test_fill_quote_sizes_once_with_fees_and_stop_slippage(tmp_path):
+    eng, broker, feed, now, messages, _ = session(tmp_path, risk_pct=0.0005)
+    broker.fees = intraday_fees
+    broker.slippage = 0.0005
+    quotes = iter([(103.0, now[0] - timedelta(minutes=5))])
+    feed.last_quote = lambda symbol: next(quotes)
+    assert "entered 1" in eng.step()
+    [sig] = signals(broker)
+    [held] = broker.holdings()
+    buy, sell = 103 * 1.0005, 99.9 * 0.9995
+    loss = buy + intraday_fees("BUY", buy) - sell + intraday_fees("SELL", sell)
+    assert sig.qty == held["qty"] == int(500 / loss)
+    assert sig.signal_price == 101.5 and "reduced quantity" in sig.reason
+    assert any(f"BUY AAA x{sig.qty} " in m for m in messages)
+
+
+def test_two_simultaneous_stops_share_daily_budget(tmp_path):
+    eng, broker, *_ = session(tmp_path, symbols=("AAA", "BBB", "CCC"), max_daily_loss_pct=0.004)
+    eng.step()
+    a, b, c = signals(broker)
+    assert a.qty == 1970 and b.qty == 530 and c.qty == 0
+    assert c.outcome == "SKIPPED" and "risk budget" in c.reason
+    assert sum(h["qty"] for h in broker.holdings()) == 2500
+
+
+@pytest.mark.parametrize("age", [None, -1, 6, 11])
+def test_unverifiable_or_pre_signal_quote_never_spends_cash(tmp_path, age):
+    eng, broker, feed, now, *_ = session(tmp_path, now_ist=at(9, 40))
+    feed.last_quote = lambda symbol: (101.5, now[0] - timedelta(minutes=age) if age is not None else None)
+    eng.step()
+    [sig] = signals(broker)
+    assert sig.outcome == "SKIPPED" and "quote" in sig.reason
+    assert not broker.holdings() and broker.portfolio().cash == 1_000_000
+
+
+@pytest.mark.parametrize("price", [99.9, 105, float("nan")])
+def test_bad_fill_or_breached_bracket_is_skipped(tmp_path, price):
+    eng, broker, *_ = session(tmp_path, prices={"AAA": price})
+    eng.step()
+    assert signals(broker)[0].outcome == "SKIPPED"
+    assert not broker.holdings()

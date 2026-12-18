@@ -4,6 +4,7 @@ re-exported here, so `from src.database import DecisionRecord, make_session_fact
 from src.database.models import (
     AngelBarRecord,
     Base,
+    CapitalAdditionRecord,
     ControlFlag,
     DecisionRecord,
     EquityRecord,
@@ -33,6 +34,7 @@ __all__ = [
     "FilingNoticeRecord",
     "HoldoutMark",
     "HouseCallEvent",
+    "CapitalAdditionRecord",
     "HouseCallRecord",
     "RealOrderRecord",
     "IntradayBarRecord",

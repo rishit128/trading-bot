@@ -135,14 +135,17 @@ def test_a_failed_square_off_alerts_and_is_retried(tmp_path):
 
 
 @pytest.mark.parametrize("age_minutes,alerted", [(12, True), (4, False)])
-def test_a_fill_priced_from_an_old_bar_alerts(tmp_path, age_minutes, alerted):
+def test_an_old_bar_blocks_the_fill_and_alerts(tmp_path, age_minutes, alerted):
     eng, broker, feed, now, messages, _ = session(tmp_path)
     bar_start = now[0] - timedelta(minutes=age_minutes)
     feed.last_quote = lambda symbol: (101.5, bar_start)
     eng.step()
     assert bool(alerts(messages)) is alerted
     if alerted:
-        assert "AAA was filled at 101.50 from a bar that started 12 minutes ago" in alerts(messages)[0]
+        assert "skipped AAA" in alerts(messages)[0] and "12 minutes ago" in alerts(messages)[0]
+        assert not broker.holdings()
+    else:
+        assert broker.has_open_order("AAA")
 
 
 def test_a_naive_quote_time_is_read_as_utc(tmp_path):

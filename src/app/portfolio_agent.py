@@ -103,7 +103,7 @@ def run_portfolio(
     except (vault.MissingCredentials, vault.InsecureStore) as e:
         notify(f"Portfolio: {e}")
         return {"error": str(e)}
-    except ImportError:  # e.g. inside the Docker image, which has no browser or credential store
+    except ImportError:  # e.g. a machine with no browser or credential store
         notify("Portfolio: not available here; install requirements-portfolio.txt (runs on the Windows PC)")
         return {"error": "portfolio requirements missing"}
     store = store or RunStore()

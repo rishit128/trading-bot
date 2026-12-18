@@ -52,10 +52,3 @@ jobs:
         run: python -m bandit -r src main.py -q
       - name: Dependency vulnerabilities (pip-audit)
         run: python -m pip_audit -r requirements.txt --no-deps --progress-spinner off
-
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: The image builds
-        run: docker build -f Dockerfile -t ai-trading-bot:ci .

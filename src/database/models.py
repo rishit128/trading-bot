@@ -456,3 +456,16 @@ class RealOrderRecord(Base):
     fill_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # the broker's text (rejection reason and so on)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CapitalAdditionRecord(Base):
+    """Money added to the swing paper account after it started (its budget was raised from Rs 20,000 to 25,000 and then to
+    50,000). Added to `cash` AND `initial_cash` together, so the ledger still ties. The forward report reads this to set the
+    account against the index on the money actually in at each date; the equity history shows each addition as one jump."""
+
+    __tablename__ = "capital_additions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    amount: Mapped[float] = mapped_column(Float)
+    note: Mapped[str] = mapped_column(String(200), default="")

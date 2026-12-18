@@ -328,6 +328,7 @@ def test_the_watcher_polls_every_minute_in_the_plans_window_and_every_five_minut
 def engine(tmp_path, data, now_ist, universe=("AAA",), cash=25_000.0, price=104.0, **kw):
     feed, clock = FakeFeed({s: price for s in data}), FakeClock()
     now = [now_ist.astimezone(timezone.utc)]
+    feed.last_quote = lambda symbol: (feed.last_price(symbol), now[0] - timedelta(minutes=5))
     broker = PaperBroker(
         make_session_factory(f"sqlite:///{tmp_path / 'n.db'}"),
         feed,
@@ -523,3 +524,13 @@ def test_book_veto_refuses_a_wide_spread_only_and_passes_when_there_is_no_quote(
     assert ns.book_veto({"spread_pct": 0.05, "book_imbalance": -0.6}) is None  # v4: the book balance is recorded, not a veto
     assert ns.book_veto({"spread_pct": 0.05, "book_imbalance": 0.1}) is None
     assert ns.book_veto({}) is None
+
+
+def test_news_minimum_applies_after_fill_risk_reduces_the_order(tmp_path):
+    eng, broker, *_ = engine(tmp_path, {"AAA": history(GAP_UP)}, at(9, 35), price=109.0)
+    add_filing(broker)
+    eng.step()
+    assert not broker.holdings()
+    with broker.sessions() as session:
+        [sig] = session.scalars(select(IntradaySignalRecord))
+    assert sig.outcome == "SKIPPED" and "under the Rs 3,000 minimum" in sig.reason

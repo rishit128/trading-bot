@@ -74,10 +74,14 @@ class ReplayFeed:
         return pd.DataFrame(values, index=self._index[symbol][low:end], columns=COLUMNS)
 
     def last_price(self, symbol: str) -> float:
+        return self.last_quote(symbol)[0]
+
+    def last_quote(self, symbol: str) -> tuple[float, datetime]:
+        """Use the visible bar's true start, even across holes in the archive."""
         view = self._upto(symbol) if symbol in self._values else None
         if view is None or view.empty:
             raise ValueError(f"{symbol}: no price data available")
-        return float(view["Close"].iloc[-1])
+        return float(view["Close"].iloc[-1]), view.index[-1].tz_convert("UTC").to_pydatetime()
 
     def bars_since(self, symbol: str, since: datetime) -> pd.DataFrame:
         if symbol not in self._values:

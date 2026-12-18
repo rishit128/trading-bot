@@ -67,7 +67,7 @@ class MarketContextProvider:
         today: Callable[[], date] = date.today,
     ):
         self._index_ticker, self._vix_ticker = index_ticker, vix_ticker
-        # MARKET_CACHE_DIR: a writable folder (the Docker images point it at the /data volume; the bot user cannot
+        # MARKET_CACHE_DIR: a writable folder (the bot cannot
         # write to /app, which silently left every market lookup empty in production until 2026-10-10).
         self._cache_dir = cache_dir if cache_dir is not None else Path(os.getenv("MARKET_CACHE_DIR", "research_cache"))
         self._years, self._today = years, today

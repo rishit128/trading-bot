@@ -168,6 +168,9 @@ class Settings:
     heartbeat_file: str = ""  # where the loop records each cycle's outcome for the container health check; empty = off
     # REAL money (src.real.mirror), SWING account only: Angel One holds what the swing paper account holds, same shares. Off = nothing real.
     real_trading: bool = False
+    real_budget: float = (
+        20_000.0  # rupees of the Angel One account the mirror may use; real shares = paper x budget / paper capital
+    )
     real_test: bool = False  # on = /real_test SYMBOL may place one small manual real test order a day
     real_test_max: float = 100.0  # rupees: the value of the real test buy
     risk: RiskLimits = field(default_factory=RiskLimits)
@@ -258,6 +261,7 @@ def load_settings() -> Settings:
         intraday_archive=os.getenv("INTRADAY_ARCHIVE", "true").strip().lower() != "false",
         heartbeat_file=os.getenv("HEARTBEAT_FILE", "").strip(),
         real_trading=os.getenv("REAL_TRADING", "off").strip().lower() == "on",
+        real_budget=_float("REAL_BUDGET", 20_000.0),
         real_test=os.getenv("REAL_TEST", "off").strip().lower() == "on",
         real_test_max=_float("REAL_TEST_MAX", 100.0),
         risk=risk,

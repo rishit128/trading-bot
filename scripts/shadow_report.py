@@ -63,7 +63,7 @@ IST = "Asia/Kolkata"
 SWING_HORIZON = 20
 S3_MIN = 5  # a kind of news with fewer filings is not shown
 CAPS_FILE = ROOT / "research_cache" / "drift_caps.json"
-LIVE_POSITION = 2200.0  # the swing account's 8.8% of Rs 25,000
+LIVE_POSITION = 4400.0  # the swing account's 8.8% of Rs 50,000 (raised from Rs 25,000 on 2026-12-09)
 
 
 def read(db: str, query: str, params=()) -> pd.DataFrame:
@@ -81,7 +81,7 @@ def scored_signals() -> pd.DataFrame:
     signals = read(
         "intraday.db",
         "select day, symbol, bar_time, signal_price, stop, target, outcome, final_signal from intraday_signals "
-        "where system_version in ('orb-v4', 'orb-v6', 'orb-v7', 'orb-v8', ?) and signal_price > 0 and coalesce(reason, '') not like '%trade-to-trade%'",
+        "where system_version in ('orb-v4', 'orb-v6', 'orb-v7', 'orb-v8', 'orb-v9', ?) and signal_price > 0 and coalesce(reason, '') not like '%trade-to-trade%'",
         (INTRADAY_VERSION,),
     )
     if signals.empty:
@@ -113,7 +113,7 @@ def tag_news(signals: pd.DataFrame) -> pd.DataFrame:
 
 def report_news_breakouts(signals: pd.DataFrame) -> None:
     print(
-        f"\nS1 breakouts in stocks with material good news (orb-v4, orb-v6, orb-v7, orb-v8 and {INTRADAY_VERSION}, net of costs, taken or skipped, not trade-to-trade):"
+        f"\nS1 breakouts in stocks with material good news (orb-v4, orb-v6, orb-v7, orb-v8, orb-v9 and {INTRADAY_VERSION}, net of costs, taken or skipped, not trade-to-trade):"
     )
     if signals.empty:
         print("  no signals")

@@ -357,13 +357,3 @@ def test_a_navigation_to_the_expected_page_is_not_mistaken_for_an_unexpected_pag
     run = PortalRun(CREDS, lambda: OTP, Path("."), Path("."), step_timeout_s=2)
     run.page = Navigating()
     assert run._expect(("mpin", "dashboard"), "customer") == "mpin"
-
-
-def test_the_no_sandbox_flag_still_logs_in_and_out_cleanly(portal, tmp_path, monkeypatch):
-    """PORTFOLIO_NO_SANDBOX=true (the AWS/Docker deployment) must not change the login flow itself."""
-    monkeypatch.setenv("PORTFOLIO_NO_SANDBOX", "true")
-    fake = portal()
-    r, _ = run(fake, tmp_path)
-    with r:
-        pass
-    assert r.logged_out is True

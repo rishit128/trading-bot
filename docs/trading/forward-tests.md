@@ -11,9 +11,9 @@ checks on 10-23 and 10-26; news v1 to v3 in five days; swing-v3, technical-v13 a
 some changes went live without a version bump. A paper result that mixes rules is not evidence for any of them.
 
 ## Rules
-1. **Frozen versions.** news-v5 from 2026-11-04, orb-v9 from 2026-11-17; gaponly-v6 and calls-v3 from 2026-11-13 (the others restarted from 2026-10-28: the 09:30 step now reads Angel
-   One's bars, and no entry in a trade-to-trade stock); swing-v6 from 2026-10-30, its first full session (the house exit; live from 13:20 on 2026-10-29). Trades before that are history,
-   not evidence.
+1. **Frozen versions.** The earliest full session for orb-v10, gaponly-v7, news-v6 and calls-v4 is 2026-12-21.
+   If deployed later, use the first full session after activation. Keep the previous cohorts separate.
+   The swing freeze is unchanged. Earlier intraday results used different execution rules and are history only.
 2. **Any rule change** (entry, exit, sizing, universe, a new skip) bumps its version in `src/versions.py` in the same
    commit, and moves `FREEZE` in the report: the test restarts. The report refuses to judge a test that mixes versions.
    Data-source and logging changes are not rule changes, but are noted in STRATEGY.md with their date.
@@ -40,3 +40,16 @@ some changes went live without a version bump. A paper result that mixes rules i
 - **Intraday history:** `research_bars.db` was deleted on 2026-10-21; tests beyond the archive's sessions need
   the Angel One downloader rebuilt and run again (hours; `scripts/angel_history.py` was removed with the data and is
   not in git).
+
+
+## Intraday paper entry checks added locally on 2026-12-18
+
+The signal proposes a maximum number of whole shares. Before booking a buy the broker checks the same quote it will fill.
+It skips a missing or invalid timestamp, a future bar, a bar older than ten minutes or one before the signal bar.
+The simulated fill must remain inside the stop and target, and the underlying quote must be above the stop.
+
+The broker reduces quantity to fit cash, the position cap and planned loss at the rounded stop, including both fees
+and adverse slippage. It projects account equity if every existing stop executes, using cash after previous fills plus
+net sale proceeds. A new position may use only the amount above the daily floor. News keeps its Rs 3,000 minimum and
+uses the tighter of 1.5% and the configured daily limit. A gap through a stop can still exceed the planned loss.
+These controls change position sizes and skips. They do not establish positive expectancy.

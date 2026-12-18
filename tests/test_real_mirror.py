@@ -78,7 +78,19 @@ def paper(symbol="NHPC", qty=20, opened=NOW):
     return {"symbol": symbol, "qty": qty, "opened_at": opened}
 
 
-def mirror(tmp_path, api=None, holdings=None, control=None, is_open=True, active=True, test=False, clock=None):
+def mirror(
+    tmp_path,
+    api=None,
+    holdings=None,
+    control=None,
+    is_open=True,
+    active=True,
+    test=False,
+    clock=None,
+    budget=50_000.0,
+    capital=50_000.0,
+):
+    """A mirror at ratio 1 by default (budget = paper capital), so a test reads paper shares as real shares."""
     api = api or FakeApi()
     box = {"h": holdings if holdings is not None else [paper()]}
     notes = []
@@ -92,7 +104,9 @@ def mirror(tmp_path, api=None, holdings=None, control=None, is_open=True, active
         active=active,
         test_enabled=test,
         test_max=100.0,
-        skip=("NIFTYBEES",),
+        budget=budget,
+        paper_capital=lambda: capital,
+        core=("NIFTYBEES",),
         notify=notes.append,
         **({"clock": clock} if clock else {}),
     )
@@ -151,10 +165,33 @@ def test_a_sell_never_exceeds_what_angel_one_shows(tmp_path):
     assert len(api.placed) == 1 and "no NHPC shares" in notes[-1]
 
 
-def test_positions_opened_before_today_and_the_core_sleeve_are_not_bought(tmp_path):
-    m, api, _, _ = mirror(tmp_path, holdings=[paper("IRFC", opened=NOW - timedelta(days=3)), paper("NIFTYBEES")])
+def test_stocks_opened_before_today_are_not_bought_but_the_core_etfs_are_followed(tmp_path):
+    old = NOW - timedelta(days=3)
+    m, api, _, _ = mirror(tmp_path, holdings=[paper("IRFC", opened=old), paper("NIFTYBEES", qty=10, opened=old)])
     m.sync()
-    assert not api.placed
+    assert [(p["tradingsymbol"], p["quantity"]) for p in api.placed] == [("NIFTYBEES-EQ", "10")]
+
+
+def test_the_real_account_is_the_paper_one_times_budget_over_capital(tmp_path):
+    m, api, _, _ = mirror(tmp_path, budget=20_000.0, capital=50_000.0)  # ratio 0.4
+    m.sync()
+    assert m.ratio() == 0.4 and api.placed[0]["quantity"] == "8" and m.held() == {"NHPC": 8}  # 20 paper shares x 0.4
+
+
+def test_a_stock_under_one_share_at_the_ratio_is_skipped_once_and_told(tmp_path):
+    m, api, _, notes = mirror(tmp_path, holdings=[paper(qty=1)], budget=20_000.0, capital=50_000.0)  # 1 x 0.4 rounds to 0
+    m.sync()
+    m.sync()
+    assert not api.placed and [r.status for r in rows(m)] == ["SKIPPED"] and "under one share" in notes[-1]
+
+
+def test_real_positions_never_cost_more_than_the_budget(tmp_path):
+    m, api, _, notes = mirror(
+        tmp_path, api=FakeApi(cash=100_000.0), holdings=[paper(qty=300)], budget=20_000.0, capital=20_000.0
+    )  # Angel One holds more than the budget: only Rs 20,000 is used  # 300 x Rs 80.4 > 20,000
+    m.sync()
+    assert api.placed[0]["quantity"] == "248" and m.cost() <= 20_000.0  # Rs 20,000 // Rs 80.40
+    assert "Budget Rs 20,000" in m.status()
 
 
 def test_buys_stop_on_real_stop_pause_closed_market_and_no_cash(tmp_path):

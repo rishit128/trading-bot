@@ -34,6 +34,7 @@ from src.data.india import IST
 from src.data.intraday_bars import BarArchive, fetch_today_bars, session_rows
 from src.database import IntradaySignalRecord, IntradayUniverseRecord
 from src.engine.enums import SignalOutcome
+from src.engine.intraday_risk import EntryRefused, IntradayLimits, QuoteRefused
 from src.engine.paper_broker import PaperBroker
 from src.engine.ports import BAR, Fill, MarketClock
 from src.intraday import strategy as st
@@ -43,7 +44,6 @@ from src.versions import INTRADAY_VERSION
 log = logging.getLogger(__name__)
 ARCHIVE_FROM = dtime(15, 35)  # the session's last bar (15:25-15:30) is published by then
 MIN_COVERAGE = 0.8  # a scan that returns bars for fewer of the stocks asked for than this raises an alert
-STALE_FILL = timedelta(minutes=10)  # a fill priced from a bar that started longer ago than this raises an alert
 STEP_IN_TIME = "step_in_time"  # control flag: the last day whose 09:30 step started by its deadline
 SPLIT_SPARE = 0.98  # with split_cash, the share of the free cash handed out: the rest pays slippage and fees
 
@@ -70,6 +70,7 @@ class IntradayEngine:
     risk_pct: float = 0.005  # equity lost if a stop is hit, per trade
     max_position_pct: float = 0.20  # largest position, as a fraction of equity (cash only, no leverage)
     max_daily_loss_pct: float = 0.02
+    min_position_value: float = 0.0
     universe_source: str = ""  # where `universe` came from (recorded daily); empty = not recorded
     archive: Optional[BarArchive] = None  # save every finished session's bars here; None = do not archive
     # (symbol, today's finished bars, previous session's close) -> a setup or None: the rule this account trades
@@ -376,16 +377,29 @@ class IntradayEngine:
             return SignalOutcome.SKIPPED, None
         try:
             fill = self.broker.buy_with_bracket(
-                setup.symbol, qty, setup.signal_price, 1 - setup.stop / setup.signal_price, setup.target / setup.signal_price - 1
+                setup.symbol,
+                qty,
+                setup.signal_price,
+                1 - setup.stop / setup.signal_price,
+                setup.target / setup.signal_price - 1,
+                intraday=IntradayLimits(
+                    setup.bar_time.to_pydatetime(), equity, cap, self.risk_pct, self.max_daily_loss_pct, self.min_position_value
+                ),
             )
+        except EntryRefused as e:
+            self._record(setup, SignalOutcome.SKIPPED, 0, str(e))
+            if isinstance(e, QuoteRefused):
+                self._say(f"⚠️ ALERT: skipped {setup.symbol}: {e}")
+            return SignalOutcome.SKIPPED, None
         except Exception as e:
             log.warning("intraday buy %s failed: %s", setup.symbol, e)
             self._record(setup, SignalOutcome.FAILED, qty, str(e))
             return SignalOutcome.FAILED, None
-        self._known[setup.symbol] = qty
-        self._say(text)
-        self._check_fill_age(setup.symbol, fill)
-        self._record(setup, SignalOutcome.ENTERED, qty)
+        actual = fill.filled_qty or 0
+        self._known[setup.symbol] = actual
+        reason = f"entry limits reduced quantity from {qty} to {actual}" if actual < qty else None
+        self._record(setup, SignalOutcome.ENTERED, actual, reason)
+        self._say(self._entry_text(setup, actual))
         return SignalOutcome.ENTERED, fill
 
     def _check_start(self, local: datetime) -> None:
@@ -403,19 +417,6 @@ class IntradayEngine:
             self._say(
                 f"⚠️ ALERT: the {st.ENTRY_FROM:%H:%M} step started late, at {local:%H:%M:%S} (it must start by "
                 f"{self.step_deadline:%H:%M}); today's entries may have been missed"
-            )
-
-    def _check_fill_age(self, symbol: str, fill: Fill) -> None:
-        """Alert when a fill was priced from a bar that started more than STALE_FILL ago: the feed was lagging."""
-        if fill.price_bar is None:
-            return
-        started = pd.Timestamp(fill.price_bar)
-        started = started.tz_localize(timezone.utc) if started.tzinfo is None else started.tz_convert(timezone.utc)
-        age = self.now_fn() - started.to_pydatetime()
-        if age > STALE_FILL:
-            self._say(
-                f"⚠️ ALERT: {symbol} was filled at {fill.avg_price:,.2f} from a bar that started {age.total_seconds() / 60:.0f} "
-                "minutes ago: the price feed is lagging, so the fill may not match the market"
             )
 
     def _summarise(self, now: datetime) -> None:

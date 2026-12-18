@@ -1,6 +1,6 @@
 [project]
 name = "ai-trading-bot"
-version = "0.0.0"  # not published: this file configures the tools, the bot is run from a checkout or its Docker image
+version = "0.0.0"  # not published: this file configures the tools, the bot is run from a checkout
 description = "India (NSE) paper-trading bot: a swing strategy with an AI analyst and intraday paper strategies"
 requires-python = ">=3.13"
 

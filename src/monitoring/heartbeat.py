@@ -1,10 +1,10 @@
 """A heartbeat file each bot loop rewrites every cycle, and the check a container health check runs against it.
 
 A running process is not a working bot: a loop that is stuck, or one whose every cycle raises (Yahoo down, a bug), looks fine
-to Docker. The loop records each cycle's outcome here; `check` calls the bot unhealthy when the file is stale (the loop
+to a watchdog. The loop records each cycle's outcome here; `check` calls the bot unhealthy when the file is stale (the loop
 stopped) or when the last few cycles all failed.
 
-    python -m src.monitoring.heartbeat check /data/heartbeat-swing 4500     # exit 0 healthy, 1 unhealthy
+    python -m src.monitoring.heartbeat check logs/heartbeat-bot 4500     # exit 0 healthy, 1 unhealthy
 """
 
 import json

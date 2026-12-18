@@ -80,6 +80,14 @@ def build_real_mirror(settings: Settings, control, paper, notify):
         listed = load_instruments(CACHE_DIR)
         return {s: t for s, t in listed.tokens.items() if s not in listed.trade_to_trade}  # -EQ lines only
 
+    def paper_capital() -> float:
+        """The swing paper account's capital (initial cash, raised with every top-up): the base of the real ratio."""
+        from src.database.models import PaperAccountRecord
+
+        with paper.sessions() as s:
+            acct = s.get(PaperAccountRecord, 1)
+            return float(acct.initial_cash) if acct else 0.0
+
     return RealMirror(
         AngelOrders(session.api, tokens),
         make_session_factory(real_db_url()),
@@ -90,7 +98,9 @@ def build_real_mirror(settings: Settings, control, paper, notify):
         active=settings.real_trading,
         test_enabled=settings.real_test,
         test_max=settings.real_test_max,
-        skip=core_sleeve.parse(settings.core_sleeve),
+        budget=settings.real_budget,
+        paper_capital=paper_capital,
+        core=core_sleeve.parse(settings.core_sleeve),
         notify=notify,
     )
 

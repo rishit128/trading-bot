@@ -84,10 +84,3 @@ def test_the_market_data_cache_goes_where_market_cache_dir_says(tmp_path, monkey
     p = MarketContextProvider(download=download, today=lambda: date(2026, 9, 21))
     assert p.context("AAPL", SNAP) is not None
     assert (tmp_path / "cache").is_dir() and any((tmp_path / "cache").iterdir())
-
-
-def test_the_docker_image_point_the_market_cache_at_the_writable_data_volume():
-    from pathlib import Path
-
-    for name in ("Dockerfile",):
-        assert "ENV MARKET_CACHE_DIR=/data/cache" in Path(name).read_text(encoding="utf-8"), name

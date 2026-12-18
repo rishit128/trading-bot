@@ -229,7 +229,10 @@ class TradingPipeline:
         try:
             prices = {s: self._quote(s, 0.0) for s in weights}
             for symbol, qty in core_sleeve.buys(weights, portfolio.positions, prices, portfolio.equity, portfolio.cash):
-                fill = self.broker.buy_with_bracket(symbol, qty, prices[symbol], CORE_STOP_PCT, CORE_TARGET_PCT)
+                if symbol in portfolio.positions:  # a top-up of a held ETF: the bracket buy refuses an open position
+                    fill = self.broker.add_to_position(symbol, qty)
+                else:
+                    fill = self.broker.buy_with_bracket(symbol, qty, prices[symbol], CORE_STOP_PCT, CORE_TARGET_PCT)
                 self.notify(
                     f"CORE sleeve: bought {qty} {symbol} @ ~{self.settings.currency}{fill.avg_price or prices[symbol]:,.2f}"
                 )

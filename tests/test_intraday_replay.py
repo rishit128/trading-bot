@@ -60,6 +60,7 @@ def test_a_bar_that_has_not_started_is_never_visible_and_nothing_is_visible_befo
 def test_the_last_price_is_the_open_of_the_bar_in_progress():
     feed = at(ReplayFeed({"A": bars_for(D1, [100, 110, 120, 130])}), D1, 9, 22)
     assert feed.last_price("A") == 110
+    assert feed.last_quote("A") == (110, D1.replace(hour=9, minute=20).astimezone(timezone.utc))
 
 
 def test_bars_since_returns_only_bars_that_start_after_the_moment():

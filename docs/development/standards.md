@@ -14,8 +14,8 @@ python -m pip_audit -r requirements.txt --no-deps
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of them plus a build of the production image, and **fails the run if any fails**:
-`quality` (ruff, format, mypy), `test` (pytest with a coverage gate of 90%; measured 93%), `security` (bandit, pip-audit),
-`docker` (the image builds). Do not silence a check to get a green run: fix the cause, or write down why a rule does not
+`quality` (ruff, format, mypy), `test` (pytest with a coverage gate of 90%; measured 93%), `security` (bandit, pip-audit).
+Do not silence a check to get a green run: fix the cause, or write down why a rule does not
 apply (a `noqa` or `nosec` carries its reason on the line above).
 
 Install the tools with `pip install -r requirements-dev.txt`. `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes

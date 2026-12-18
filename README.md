@@ -5,8 +5,8 @@ a LangGraph workflow orchestrates everything. **Indian market by default** (NSE,
 
 > **Status: entry signal unproven. Paper trading / dry run only. Never real money.**
 >
-> **Real money, swing account only** (`src/real`, both flags off by default): `REAL_TRADING=on` makes Angel One hold what
-> the swing paper account holds, same shares (LIMIT delivery orders, own database `real.db`); `REAL_TEST=on` allows a
+> **Real money, swing account only** (`src/real`, both flags off by default): `REAL_TRADING=on` makes Angel One hold the
+> swing paper account scaled to `REAL_BUDGET` (Rs 20,000 against the paper Rs 50,000: 0.4 of each position) (LIMIT delivery orders, own database `real.db`); `REAL_TEST=on` allows a
 > one-off `/real_test SYMBOL` order of `REAL_TEST_MAX` rupees. No other account trades real money. Telegram: `/real_status`,
 > `/real_stop`, `/real_resume`.
 > - 10-year test on Indian stocks: the bot's entry rule earned the same as simply holding the stock universe (+0.2%/yr
@@ -153,23 +153,11 @@ answers can arrive empty, cut off or wrapped in prose. `src/llm/` handles this i
 `.env` keys and every tunable (with defaults) are documented in `.env.example`. Limits are validated at startup
 (a typo like `MAX_POSITION_PCT=5` refuses to start).
 
-## Docker
-
-```
-docker compose up -d --build     # India, PAPER trading in the built-in simulator, every 30 min while NSE is open
-docker compose logs -f           # what it is doing
-docker compose exec trading-bot python main.py --report    # paper account: equity, trades, win rate, fees, exits
-docker compose down              # stop (the database volume, and so your paper history, survives)
-```
-`docker-compose.yml` runs with `--live` (simulated trades in the paper broker, never real money); remove `--live` for
-decisions only. **Phase 5 = leave this running for ~4 weeks**, then judge it with the checks below. The image is non-root, contains no
-secrets (`.env` is passed at runtime) and has telemetry off. Any Docker host works.
-
 ## Phase 5 checks (after ~4 weeks of paper trading)
 
-Judge with `--report`, and do not move on unless all hold: 50+ closed trades; equity ahead of just holding the Nifty 50
+Judge with `python main.py --report`, and do not move on unless all hold: 50+ closed trades; equity ahead of just holding the Nifty 50
 over the same weeks (compare against a Nifty 50 index fund's return); max drawdown under 20%; no unexplained errors in
-`docker compose logs`; results in the same ballpark as the backtests (win rate ~30-45%, trend exits doing most of the work).
+the logs (`logs/`); results in the same ballpark as the backtests (win rate ~30-45%, trend exits doing most of the work).
 Expect it to NOT beat the index: the entry signal is unproven. Weeks of paper trading test the plumbing and fills, not the edge.
 
 ## Telegram (optional)
@@ -328,8 +316,6 @@ flowchart TD
 | Yahoo `429` / "Crumb" warnings | Yahoo rate-limiting; harmless, the request is retried. |
 | A stock shows `ERROR ... stale` | Its last bar is old or shows no trading (suspended). It is skipped on purpose. |
 | Rupee sign shows as `?` on Windows | Run with `PYTHONIOENCODING=utf-8` (the code already sets UTF-8 for its own output). |
-| Container keeps restarting | `docker compose logs`: usually a startup check failing (key, network). Fix and `docker compose up -d`. |
-| Start the paper account over | `docker compose down -v` deletes the database volume (and all paper history). |
 | Old database after an update | Missing columns are added automatically; to start clean delete `trading.db`. |
 
 ## Development
@@ -340,7 +326,7 @@ python -m ruff format --check .  # formatting; `python -m ruff format .` fixes i
 python -m mypy                   # type-checks the whole application
 python -m bandit -r src main.py -q            # static security checks
 python -m pip_audit -r requirements.txt --no-deps   # known vulnerabilities in the pinned dependencies
-CI (`.github/workflows/ci.yml`) runs every one of these, plus a build of the production Docker image, and fails if any fails.
+CI (`.github/workflows/ci.yml`) runs every one of these, and fails if any fails.
 ```
 The structure is enforced by `tests/test_layering.py`: production code never imports `research` or `ops`, the engine stays a
 leaf (no agents, LLM or data imports), the `src/` root holds only the application core, and there are no import cycles or
@@ -367,7 +353,7 @@ cross-module private imports. Prompt text is versioned: change a prompt and `tes
   your broker's requirements; check the current rules before ever attempting it.
 - The universe scan and the AI answer cache live in memory per process (a restart re-scans and re-asks once).
 - Free OpenRouter models are rate-limited and get withdrawn; an all-models outage makes the bot hold and alerts you.
-- **Phase 5 (weeks of paper trading) was started** (see Docker) and needs ~4 weeks to judge. **Phase 6 (real money) is
+- **Phase 5 (weeks of paper trading) was started** (see Phase 5 checks) and needs ~4 weeks to judge. **Phase 6 (real money) is
   deliberately not built and not advised**: the entry signal is unproven, there is no Indian broker integration, and
   real-money automated trading in India is regulated.
 

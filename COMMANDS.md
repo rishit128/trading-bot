@@ -79,15 +79,6 @@ python -m bandit -r src main.py -q            # static security checks
 python -m pip_audit -r requirements.txt --no-deps   # known vulnerabilities in the pinned dependencies
 ```
 
-## Docker, locally on this PC (an alternative to start_bots.sh; not used right now)
-
-```
-docker compose up -d --build     # paper trading in the built-in simulator, every 30 min while NSE is open
-docker compose logs -f           # what it's doing
-docker compose exec trading-bot python main.py --report
-docker compose down              # stop (the database volume, and your paper history, survives)
-```
-
 ## Research and analysis scripts
 
 ```

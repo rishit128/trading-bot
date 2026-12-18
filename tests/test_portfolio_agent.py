@@ -256,94 +256,6 @@ def test_a_plaintext_or_missing_credential_store_is_refused():
         keyring.set_keyring(previous)
 
 
-def test_an_unknown_backend_name_is_rejected(monkeypatch):
-    monkeypatch.setenv("PORTFOLIO_SECRET_BACKEND", "sqlite")
-    with pytest.raises(ValueError, match="PORTFOLIO_SECRET_BACKEND"):
-        vault.load()
-
-
-# -- vault: AWS Secrets Manager backend (the cloud deployment; no Windows Credential Manager there) ----------------
-class FakeSecretsManager:
-    """A minimal stand-in for boto3's Secrets Manager client: one named secret, holding a JSON string."""
-
-    class exceptions:
-        class ResourceNotFoundException(Exception):
-            pass
-
-    def __init__(self):
-        self.secrets: dict = {}
-        self.calls: list = []
-
-    def get_secret_value(self, SecretId):
-        self.calls.append(("get", SecretId))
-        if SecretId not in self.secrets:
-            raise self.exceptions.ResourceNotFoundException(SecretId)
-        return {"SecretString": self.secrets[SecretId]}
-
-    def put_secret_value(self, SecretId, SecretString):
-        self.calls.append(("put", SecretId))
-        if SecretId not in self.secrets:
-            raise self.exceptions.ResourceNotFoundException(SecretId)
-        self.secrets[SecretId] = SecretString
-
-    def create_secret(self, Name, SecretString, Description=""):
-        self.calls.append(("create", Name))
-        self.secrets[Name] = SecretString
-
-    def delete_secret(self, SecretId, ForceDeleteWithoutRecovery=True):
-        self.calls.append(("delete", SecretId))
-        if SecretId not in self.secrets:
-            raise self.exceptions.ResourceNotFoundException(SecretId)
-        del self.secrets[SecretId]
-
-
-@pytest.fixture
-def aws_backend(monkeypatch):
-    """PORTFOLIO_SECRET_BACKEND=aws, with boto3.client(...) swapped for an in-memory fake (no network, no real AWS)."""
-    fake = FakeSecretsManager()
-    monkeypatch.setenv("PORTFOLIO_SECRET_BACKEND", "aws")
-    monkeypatch.setattr("boto3.client", lambda service, region_name=None: fake)
-    return fake
-
-
-def test_aws_backend_round_trips_credentials_as_one_json_secret(aws_backend):
-    with pytest.raises(vault.MissingCredentials):
-        vault.load()
-    vault.save(GOOD)
-    assert vault.load() == GOOD
-    body = aws_backend.secrets[vault.SERVICE]
-    assert "9876543210" in body and "123456" in body  # it is the one JSON secret, not per-field like keyring
-    assert ("create", vault.SERVICE) in aws_backend.calls  # first save creates the secret
-    vault.forget()
-    with pytest.raises(vault.MissingCredentials):
-        vault.load()
-
-
-def test_aws_backend_second_save_updates_the_existing_secret_instead_of_recreating_it(aws_backend):
-    vault.save(GOOD)
-    changed = vault.Credentials("9876543211", "654321", "")
-    vault.save(changed)
-    assert vault.load() == changed
-    assert ("put", vault.SERVICE) in aws_backend.calls and aws_backend.calls.count(("create", vault.SERVICE)) == 1
-
-
-def test_aws_backend_invalid_credentials_are_never_sent_to_aws(aws_backend):
-    with pytest.raises(ValueError):
-        vault.save(vault.Credentials("55555", "12ab", "x1"))
-    assert aws_backend.calls == []
-
-
-def test_aws_backend_forgetting_an_unset_secret_does_not_raise(aws_backend):
-    vault.forget()  # nothing was ever saved; must not blow up
-    assert ("delete", vault.SERVICE) in aws_backend.calls
-
-
-def test_aws_backend_uses_a_custom_secret_name_when_given(aws_backend, monkeypatch):
-    monkeypatch.setenv("PORTFOLIO_SECRET_NAME", "custom/name")
-    vault.save(GOOD)
-    assert "custom/name" in aws_backend.secrets and vault.SERVICE not in aws_backend.secrets
-
-
 # -- CLI -----------------------------------------------------------------------------------------------------------
 def test_check_masks_everything_and_setup_clears_an_mpin_block(tmp_path, memory_keyring, capsys, monkeypatch):
     store = RunStore(tmp_path)
@@ -562,21 +474,6 @@ def test_the_report_lists_every_holding_and_errors_say_what_to_do():
     ]:
         failed = format_report({"error": error, "logged_out": True})
         assert "Why: " + error in failed and todo in failed and "Logged out safely" in failed
-
-
-# -- Chromium sandbox toggle (for the AWS/Docker deployment) --------------------------------------------------------
-def test_no_sandbox_defaults_off_and_is_only_true_on_the_literal_string(monkeypatch):
-    from src.portfolio.session import _no_sandbox
-
-    monkeypatch.delenv("PORTFOLIO_NO_SANDBOX", raising=False)
-    assert _no_sandbox() is False
-    for off in ("false", "False", "0", "no", ""):
-        monkeypatch.setenv("PORTFOLIO_NO_SANDBOX", off)
-        assert _no_sandbox() is False
-    monkeypatch.setenv("PORTFOLIO_NO_SANDBOX", "true")
-    assert _no_sandbox() is True
-    monkeypatch.setenv("PORTFOLIO_NO_SANDBOX", "TRUE")
-    assert _no_sandbox() is True
 
 
 def test_browser_channel_defaults_to_playwrights_chromium_and_takes_an_installed_browser(monkeypatch):
