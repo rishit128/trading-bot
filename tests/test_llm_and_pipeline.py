@@ -262,6 +262,23 @@ def test_dead_model_is_skipped_after_first_not_found():
     assert [c[0] for c in fake.calls] == ["a", "b", "b"]
 
 
+def test_a_model_its_provider_lost_is_asked_again_later_not_dropped_for_the_session():
+    from src.llm.client import PROVIDER_DOWN
+
+    response = httpx.Response(404, request=httpx.Request("POST", "http://x"))
+    lost = openai.NotFoundError(
+        "Error code: 404 - {'error': {'message': 'Provider returned error'}}", response=response, body=None
+    )
+    fake, now = FakeOpenAI({"a": lost, "b": GOOD}), [0.0]
+    llm = LLMClient(["a", "b"], client=fake, clock=lambda: now[0])
+    llm.signal("p")
+    llm.signal("p")
+    assert [c[0] for c in fake.calls] == ["a", "b", "b"] and "a" not in llm.dead
+    now[0] = PROVIDER_DOWN + 1
+    llm.signal("p")
+    assert [c[0] for c in fake.calls][3:] == ["a", "b"]
+
+
 def test_settings_append_default_models_without_duplicates(monkeypatch):
     from src.config import DEFAULT_MODELS, load_settings
 

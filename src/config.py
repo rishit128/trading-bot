@@ -11,18 +11,20 @@ load_dotenv()
 # Free OpenRouter models that answered on 2026-10-21 (nvidia/nemotron-3-super-120b-a12b:free and nex-agi/nex-n2.5-pro:free,
 # the earlier defaults, are gone). Tried after OPENROUTER_MODEL and OPENROUTER_FALLBACK_MODEL.
 DEFAULT_MODELS = (
-    "dots-studio/dots-3-note-preview:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3.5-super-vl:free",
 )
 # The models that read exchange filings for the news engine, best first. Chosen on 2026-10-21 by labelling 11 real filings
 # (results, orders, routine) against answers checked by hand: nemotron-3-ultra 11/11 in three runs out of three; dots-3-note
 # 9-10/11 (it takes the standalone profit over the consolidated one); nemotron-3.5-lightning 9/11 with every number right.
-# Unusable that day: minimax-m3.1-flash (errors on every call), gemma-4 (Google's free quota always exhausted), inkling (403).
+# 2026-12-29, on 12 filings against ultra's labels: lightning 9/12 types and 9/13 numbers, super-vl 10/12 and 8/13 (added as the
+# last backup); dots-3-note is withdrawn; glm-5.3, intellect-4 and gemma-4 were rate limited, flint and particle-1 unusable.
+# Unusable on 2026-10-21: minimax-m3.1-flash (errors on every call), gemma-4 (Google's free quota always exhausted), inkling (403).
 NEWS_MODELS = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "dots-studio/dots-3-note-preview:free",
     "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3.5-super-vl:free",
 )
 
 

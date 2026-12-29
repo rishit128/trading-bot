@@ -7,11 +7,12 @@ morning (rule A). Each filing is stored once (keyed by its link; the same filing
 minutes is dropped as a duplicate)."""
 
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from datetime import time as dtime
-from typing import Callable, Optional, Set
+from typing import Callable, List, Optional, Set
 
 from sqlalchemy import select
 
@@ -27,6 +28,9 @@ log = logging.getLogger(__name__)
 FAST_FROM, FAST_UNTIL = dtime(8, 30), dtime(15, 0)
 FAST, SLOW = 60.0, 300.0  # seconds between polls inside and outside the plan's window
 DUPLICATE_WITHIN = timedelta(minutes=2)
+RETRIES_PER_POLL, RETRY_DAYS, MAX_TRIES = 4, 30, 3  # filings the AI failed on, read again when nothing newer waits
+RETRY_PAUSE = timedelta(hours=6)  # after a failure: three tries then span more than an ordinary outage's day
+ANNOUNCE_WITHIN = timedelta(days=1)  # an older filing read late is announced only if the stock is held
 LABELS_PER_POLL = 12  # a backlog (a restart in the evening) is worked through over several polls
 
 
@@ -62,6 +66,7 @@ class FilingWatcher:
         self.price_fn, self.held_fn, self.now_fn = price_fn, held_fn, now_fn
         self.candidates_fn = candidates_fn
         self.failures = 0  # feed reads failed in a row
+        self.retry_after: Optional[datetime] = None  # no second reading of a failed filing before this
 
     def poll_once(self) -> int:
         """Read the feed, store new filings of universe stocks, label up to LABELS_PER_POLL pending ones. Returns the number of
@@ -124,8 +129,32 @@ class FilingWatcher:
             )
         for row in pending:
             self._label(row)
+        if not pending:
+            for row in self._to_retry():
+                if not self._label(row):
+                    break  # the AI is still down: the rest wait for a later poll
 
-    def _label(self, row: NewsFilingRecord) -> None:
+    def _to_retry(self) -> List[NewsFilingRecord]:
+        """The newest filings the AI could not read (an outage), from the RETRY_DAYS the swing check looks back on."""
+        now = self.now_fn()
+        if self.retry_after and now < self.retry_after:
+            return []
+        with self.sessions() as s:
+            return list(
+                s.scalars(
+                    select(NewsFilingRecord)
+                    .where(
+                        NewsFilingRecord.label_status == "FAILED",
+                        NewsFilingRecord.published >= (now - timedelta(days=RETRY_DAYS)).astimezone(timezone.utc),
+                        NewsFilingRecord.material_reason.not_like(f"%(try {MAX_TRIES})"),
+                    )
+                    .order_by(NewsFilingRecord.published.desc())
+                    .limit(RETRIES_PER_POLL)
+                )
+            )
+
+    def _label(self, row: NewsFilingRecord) -> bool:
+        """Have the AI read one filing and store its label; False when no model could."""
         filing = Filing(row.source, row.symbol, row.company, row.subject, row.link, as_utc(row.published))
         try:
             label = ask_label(self.llm, filing, self.reader.attachment_text(row.link))
@@ -133,7 +162,11 @@ class FilingWatcher:
             fields = label_fields(label, verdict)
         except Exception as e:
             log.warning("could not label %s %s (%s: %s)", row.symbol, row.link, type(e).__name__, str(e)[:200])
-            fields = dict(label_status="FAILED", material=False, material_reason=f"no AI label ({type(e).__name__})")
+            seen = re.search(r"\(try (\d+)\)$", row.material_reason or "")
+            tries = int(seen.group(1)) + 1 if seen else 2 if row.label_status == "FAILED" else 1
+            why = f"no AI label ({type(e).__name__})" + (f" (try {tries})" if tries > 1 else "")
+            fields = dict(label_status="FAILED", material=False, material_reason=why)
+            self.retry_after = self.now_fn() + RETRY_PAUSE
         with self.sessions() as s:
             stored = s.get(NewsFilingRecord, row.id)
             for k, v in fields.items():
@@ -141,12 +174,14 @@ class FilingWatcher:
             s.commit()
         held_now = row.symbol in self.held_fn()
         # a swing candidate's filing is kept for the swing AI to read; it is announced only if the news list has the stock
-        if fields.get("material") and self.notify and (held_now or row.symbol in self.universe()):
+        fresh = self.now_fn() - as_utc(row.published) < ANNOUNCE_WITHIN
+        if fields.get("material") and self.notify and (held_now or (fresh and row.symbol in self.universe())):
             held = " ⚠️ YOU HOLD THIS (swing account)" if held_now else ""
             self.notify(
                 f"[NEWS] material filing{held}: {row.symbol} {fields['event_type']} ({fields['direction']}, surprise "
                 f"{fields['surprise']}): {fields['material_reason']}. {row.subject[:120]}"
             )
+        return fields["label_status"] != "FAILED"
 
     # ------------------------------------------------------------------ the thread
     def interval(self) -> float:

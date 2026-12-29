@@ -12,7 +12,8 @@ Each failure is classified, because each needs a different response:
   TRANSIENT  overloaded / rate limited / timeout / empty answer   -> wait (exponential backoff + jitter), retry same model
   TRUNCATED  the answer hit max_tokens                            -> retry with a larger budget (doubling, capped)
   FORMAT     unparseable or schema-invalid JSON                   -> retry once, quoting the error back to the model
-  PERMANENT  model gone / auth / bad request                      -> skip the model (gone models are skipped for the session)
+  PERMANENT  model gone / auth / bad request                      -> skip the model (gone models are skipped for the session, one its provider
+                                                                 cannot find right now for PROVIDER_DOWN seconds)
 A model that fails several calls in a row is benched for a cool-off so healthy models answer first; if every model is
 benched the least recently benched is still tried, so the client can never wedge itself."""
 
@@ -60,6 +61,8 @@ SIGNAL_SCHEMA = {
 }
 
 _T = TypeVar("_T", bound=BaseModel)
+
+PROVIDER_DOWN = 1800.0  # seconds before a model its provider answered 404 for is asked again
 
 
 class LLMClient:
@@ -306,6 +309,10 @@ class LLMClient:
         try:
             response = self._create(model, messages, tokens, schema)
         except openai.NotFoundError as e:
+            if "provider returned error" in str(e).lower():  # the provider lost it for now; OpenRouter still lists the model
+                with self._state_lock:
+                    self._benched_until[model] = self.clock() + PROVIDER_DOWN
+                raise Failure(PERMANENT, f"not at its provider now, tried again later ({str(e)[:60]})") from e
             self.dead.add(model)
             raise Failure(PERMANENT, f"model no longer exists ({str(e)[:60]})") from e
         except (openai.AuthenticationError, openai.PermissionDeniedError, openai.BadRequestError) as e:

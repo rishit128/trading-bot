@@ -2028,3 +2028,13 @@ earlier trades are history only. Older results that used those mornings (12-16 t
 `src/intraday/calls.py`, its /calls commands, reports and tests are gone. Final record on Rs 30,000: 37 closed trades (last 2026-12-10), 10
 winners, net Rs -1,174 after Rs 398 of fees. `broker_calls.db` is kept as history. The broker's calls themselves (/research_start) stay:
 swing reads them for candidates, its filings check and the house exit, and ORB notes them on its signals.
+
+## News: fewer material filings since mid-November (2026-12-29)
+Mostly the season: results were 93 to 96% of the material filings in the weeks of Oct 19 to Nov 2, and almost none are filed from
+mid-November. Two faults added to it, and no trading rule was changed to fix them:
+- 390 filings were never read (`FAILED`, mostly the December 9 to 16 AI outage) and never tried again. The watcher now reads them again
+  when nothing newer waits: up to 3 tries, 6 hours apart after a failure, for filings of the last 30 days. Old news is not announced
+  (unless swing holds the stock) and cannot be traded: the engine only acts on filings of the day's session.
+- The best reader (nemotron-3-ultra) sometimes gets a 404 from its provider and was then dropped until the next restart, leaving the
+  weaker nemotron-3.5-lightning (9 of 12 types and 9 of 13 numbers matching ultra's labels). It is now asked again after 30 minutes.
+  dots-3-note is withdrawn from OpenRouter; nemotron-3.5-super-vl (10 of 12 and 8 of 13) replaces it as the last backup.

@@ -268,6 +268,7 @@ def test_the_watcher_stores_each_universe_filing_once_marks_routine_ones_and_lab
     llm = FakeLLM(label(profit_quarter=130, profit_year_ago=100, raw_model="m1"))
     feed = [filing(), filing("BBB", "Closure of Trading Window", 1), filing("ZZZ", minutes=2)]
     w, sessions, notes = watcher(tmp_path, feed, llm)
+    w.now_fn = lambda: filing().published + timedelta(minutes=5)
     assert w.poll_once() == 2 and w.poll_once() == 0  # ZZZ is outside the universe; nothing is stored twice
     news, routine = rows(sessions)
     assert (news.label_status, news.material, news.session, news.ai_model) == ("LABELLED", True, "2026-09-21", "m1")
@@ -312,6 +313,40 @@ def test_the_same_filing_from_the_other_exchange_is_a_duplicate_and_an_ai_failur
     w.poll_once()
     [only] = rows(sessions)
     assert only.source == "BSE" and only.label_status == "FAILED" and only.material is False
+
+
+def test_a_filing_the_ai_failed_on_is_read_again_after_a_pause_and_old_news_is_not_announced(tmp_path):
+    llm = FakeLLM(label(profit_quarter=130, profit_year_ago=100, raw_model="m1"), fail=True)
+    w, sessions, notes = watcher(tmp_path, [filing()], llm)
+    now = [filing().published + timedelta(minutes=5)]
+    w.now_fn = lambda: now[0]
+    w.poll_once()
+    w.poll_once()
+    assert llm.calls == 1  # not again before the pause is over
+    now[0] += timedelta(days=2)
+    llm.fail = False
+    w.poll_once()
+    [row] = rows(sessions)
+    assert (llm.calls, row.label_status, row.material) == (2, "LABELLED", True) and notes == []
+
+
+def test_a_filing_is_given_up_on_after_three_failed_readings_or_thirty_days(tmp_path):
+    llm = FakeLLM(fail=True)
+    w, sessions, _ = watcher(tmp_path, [filing()], llm)
+    now = [filing().published]
+    w.now_fn = lambda: now[0]
+    for _ in range(6):
+        w.poll_once()
+        now[0] += timedelta(hours=7)
+    assert llm.calls == 3 and rows(sessions)[0].material_reason.endswith("(try 3)")
+    (tmp_path / "old").mkdir()
+    late = FakeLLM(fail=True)
+    w, sessions, _ = watcher(tmp_path / "old", [filing("BBB")], late)
+    w.now_fn = lambda: now[0]
+    w.poll_once()
+    now[0] += timedelta(days=31)
+    w.poll_once()
+    assert late.calls == 1
 
 
 def test_the_watcher_polls_every_minute_in_the_plans_window_and_every_five_minutes_otherwise(tmp_path):
