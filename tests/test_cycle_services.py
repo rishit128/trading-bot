@@ -72,7 +72,7 @@ class FakeServices:
         self.calls.append(("refresh",))
         return self.portfolio
 
-    def note_lead_health(self, degraded):
+    def note_lead_health(self, degraded, why=""):
         self.calls.append(("lead_degraded", degraded))
 
     def close_cycle(self):
@@ -148,6 +148,13 @@ def test_a_failing_fail_safe_lead_is_reported_per_stock_for_outage_detection():
     services = FakeServices(["AAA", "BBB"], degraded={"BBB"})
     run_cycle(services)
     assert kinds(services, "lead_degraded") == [(False,), (True,)]
+
+
+def test_an_answer_kept_from_an_earlier_cycle_says_nothing_about_the_ai_now():
+    earlier = {"technical": AgentSignal(action="HOLD", confidence=0.65, reasoning="earlier"), "sentiment": None}
+    services = FakeServices(["AAA", "BBB"], remembered={"AAA": earlier}, degraded={"BBB"})
+    run_cycle(services)
+    assert kinds(services, "lead_degraded") == [(True,)]  # AAA was not asked, so it cannot hide BBB's failure
 
 
 def test_an_empty_universe_still_opens_and_closes_the_cycle():

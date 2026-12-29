@@ -91,7 +91,7 @@ class FilingsAgent:
         try:
             first = self._ask(ctx, items)
         except LLMUnavailable as e:
-            details.ai_failed = True
+            details.ai_failed, details.ai_error = True, str(e)[:300]
             return AgentSignal(
                 action=Action.BUY, confidence=CONFIDENCE, details=details,
                 reasoning=f"rule BUY: the filings check could not run ({str(e)[:120]}), so the rule's call stands",

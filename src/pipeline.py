@@ -3,7 +3,7 @@
 import dataclasses
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set
 
 from sqlalchemy import func, select
@@ -12,6 +12,7 @@ from src.agents.base import Agent, AgentContext
 from src.config import Settings
 from src.data.angel_quotes import EntryContext
 from src.data.house_calls import HouseCall, call_for, house_exit, open_sells, recently_ended, swing_buys
+from src.data.india import IST
 from src.data.indicators import Snapshot
 from src.data.market_pulse import MAX_OPEN as MAX_PULSE_OPEN
 from src.data.market_pulse import HotStock, MarketPulse
@@ -75,6 +76,15 @@ def details_columns(details: Optional[SignalDetails]) -> dict:
     )
 
 
+def _outage_cause(why: str) -> str:
+    """What the owner can do about an AI outage, from the client's error text."""
+    if "401" in why or "AuthenticationError" in why:
+        return "Cause: OpenRouter refused the API key (401). Check OPENROUTER_API_KEY in .env, then restart the bots."
+    if "rate limited" in why:
+        return "Cause: OpenRouter's rate limit, or the free daily quota is used up (it resets at 05:30 IST)."
+    return f"Cause: {why[:200]}" if why else "Cause: not recorded; see logs/bot.log."
+
+
 class TradingPipeline:
     """Runs the analyse, decide, execute cycle and holds the safeguards around it (cooldown, halts, alerts)."""
 
@@ -129,7 +139,9 @@ class TradingPipeline:
         self._notify = notify
         self._halt_kind: Optional[str] = None
         self._llm_down = False
-        self._cycle_llm: List[bool] = []
+        self._cycle_llm: List[tuple] = []  # (failed, why) for each stock the AI was asked about this cycle
+        self._llm_failed_cycles = 0  # cycles in a row in which every question failed
+        self._llm_alert_day: Optional[date] = None  # the last day the outage was reported
         self.rebuild_graphs()
 
     def rebuild_graphs(self) -> None:
@@ -355,9 +367,9 @@ class TradingPipeline:
         """The account as it is now, after orders, with the peak-equity baseline applied."""
         return self._with_peak(self.broker.portfolio())
 
-    def note_lead_health(self, degraded: bool) -> None:
+    def note_lead_health(self, degraded: bool, why: str = "") -> None:
         """Record whether a stock's lead agent fell back to its fail-safe (used to detect an AI outage)."""
-        self._cycle_llm.append(degraded)
+        self._cycle_llm.append((degraded, why))
 
     def close_cycle(self) -> None:
         """End a cycle: log AI health and alert on an outage or its recovery."""
@@ -527,18 +539,31 @@ class TradingPipeline:
                 log.info(line)
 
     def _track_llm(self) -> None:
-        """Alert only when every analysis in a cycle failed; one flaky call is not an outage."""
+        """Alert when every question put to the AI in a cycle failed (one lone failure must repeat on the next cycle: a flaky
+        call is not an outage), again on each new day it lasts, and once when it recovers."""
         self._log_llm_health()
         if not self._cycle_llm:
             return
-        down = all(self._cycle_llm)
-        if down and not self._llm_down:
-            self.notify(
-                "LLM UNAVAILABLE: every configured model failed. Rule BUYs go ahead without the filings check until it recovers."
-            )
-        elif not down and self._llm_down:
-            self.notify("LLM recovered: trading signals are working again.")
-        self._llm_down = down
+        if not all(failed for failed, _ in self._cycle_llm):
+            if self._llm_down:
+                log.warning("AI recovered")
+                self.notify("✅ LLM recovered: trading signals are working again.")
+            self._llm_down, self._llm_failed_cycles = False, 0
+            return
+        self._llm_failed_cycles += 1
+        if not self._llm_down and len(self._cycle_llm) < 2 and self._llm_failed_cycles < 2:
+            return
+        today = datetime.now(IST).date()
+        if self._llm_down and self._llm_alert_day == today:
+            return
+        text = (
+            f"⚠️ LLM {'STILL ' if self._llm_down else ''}UNAVAILABLE: the filings check failed for all {len(self._cycle_llm)} stocks "
+            "it was asked about. Rule BUYs go ahead WITHOUT it until it recovers.\n"
+            + _outage_cause(next((why for _, why in self._cycle_llm if why), ""))
+        )
+        log.warning(text)  # Telegram may be down or off: the log keeps the alert too
+        self.notify(text)
+        self._llm_down, self._llm_alert_day = True, today
 
     def _in_cooldown(self, symbol: str) -> bool:
         """True when `symbol` was bought, or stopped out, within the cooldown (STRATEGY.md: a stop-out is not re-bought for 24

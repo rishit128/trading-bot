@@ -1,5 +1,6 @@
 import dataclasses
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -384,6 +385,57 @@ def test_llm_outage_alert_only_when_every_analysis_fails(tmp_path):
     pipe.agents["technical"] = StubAgent(lambda s: signal_for("HOLD"))
     pipe.run_once()
     assert any("LLM recovered" in m for m in messages)
+
+
+REFUSED = "nvidia/x:free: permanent: AuthenticationError: Error code: 401 - {'error': {'message': 'User not found.'}}"
+
+
+def ai_cycle(pipe, *answers):
+    """One cycle's AI bookkeeping: each answer is "" (it worked) or the error."""
+    pipe._cycle_llm = []
+    for why in answers:
+        pipe.note_lead_health(bool(why), why)
+    pipe.close_cycle()
+
+
+def test_the_ai_outage_alert_names_the_cause_and_returns_every_day_it_lasts(tmp_path, monkeypatch, caplog):
+    import src.pipeline as module
+
+    clock = {"now": datetime(2026, 12, 11, 4, 0, tzinfo=timezone.utc)}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["now"].astimezone(tz)
+
+    monkeypatch.setattr(module, "datetime", Clock)
+    pipe, _, _ = make_pipeline(tmp_path)
+    messages = []
+    pipe._notify = messages.append
+    for _ in range(3):
+        ai_cycle(pipe, REFUSED, REFUSED)
+    assert len(messages) == 1 and "refused the API key (401)" in messages[0] and "all 2 stocks" in messages[0]
+    assert "UNAVAILABLE" in caplog.text  # kept in the log even if Telegram is down
+    clock["now"] += timedelta(days=3)  # the December 2026 outage: Friday to Tuesday, one message in all
+    ai_cycle(pipe, REFUSED, REFUSED)
+    ai_cycle(pipe, REFUSED, REFUSED)
+    assert len(messages) == 2 and "STILL UNAVAILABLE" in messages[1]
+    ai_cycle(pipe)  # nobody was asked: no news either way
+    assert len(messages) == 2
+    ai_cycle(pipe, "", REFUSED)
+    assert len(messages) == 3 and "recovered" in messages[2]
+
+
+def test_a_single_failed_question_alerts_only_when_it_repeats(tmp_path):
+    pipe, _, _ = make_pipeline(tmp_path)
+    messages = []
+    pipe._notify = messages.append
+    ai_cycle(pipe, "x: transient: rate limited")
+    ai_cycle(pipe, "")
+    ai_cycle(pipe, "x: transient: rate limited")
+    assert messages == []
+    ai_cycle(pipe, "x: transient: rate limited")
+    assert len(messages) == 1 and "quota" in messages[0]
 
 
 def test_pipeline_analyses_the_symbols_from_the_universe_function(tmp_path):

@@ -42,6 +42,7 @@ class AnalysisState(TypedDict, total=False):
     symbol: str
     snapshot: Snapshot
     signals: Annotated[Dict[str, Optional[AgentSignal]], merge_dicts]
+    remembered: bool  # the signals are an earlier cycle's answer: nobody was asked now
 
 
 class DecisionState(TypedDict, total=False):
@@ -100,7 +101,7 @@ class CycleServices(Protocol):
     ) -> Verdict: ...
     def place(self, symbol: str, verdict: Verdict) -> Optional[str]: ...
     def refresh_portfolio(self) -> Portfolio: ...
-    def note_lead_health(self, degraded: bool) -> None: ...
+    def note_lead_health(self, degraded: bool, why: str = "") -> None: ...
     def close_cycle(self) -> None: ...
     def notify(self, text: str) -> None: ...
 
@@ -121,7 +122,7 @@ def build_analysis_graph(services: CycleServices, snapshot_retry: RetryPolicy = 
         """Fetch the stock's indicator snapshot, and the agents' answers if this session's bar was already decided."""
         snapshot = services.snapshot(state["symbol"])
         remembered = services.remembered_signals(state["symbol"], snapshot)
-        return {"snapshot": snapshot, "signals": remembered} if remembered else {"snapshot": snapshot}
+        return {"snapshot": snapshot, "signals": remembered, "remembered": True} if remembered else {"snapshot": snapshot}
 
     def route_agents(state: AnalysisState) -> List[str]:
         """Ask the agents only once per stock per session: a second answer to the same bar is noise, not information."""
@@ -205,7 +206,8 @@ def build_cycle_graph(services: CycleServices, analysis_graph, decision_graph):
             # The cycle's max_concurrency (stocks at once) is inherited by nested graphs; override it so every agent
             # for this stock still runs in parallel regardless of how many stocks are in flight.
             out = analysis_graph.invoke({"symbol": symbol}, config={"max_concurrency": len(services.agents)})
-            return {"analyses": [{"symbol": symbol, "snapshot": out["snapshot"], "signals": out["signals"], "error": None}]}
+            done = {"symbol": symbol, "snapshot": out["snapshot"], "signals": out["signals"], "error": None}
+            return {"analyses": [done | {"remembered": out.get("remembered", False)}]}
         except BarNotReadyError as e:  # not a fault: the data source is late; this stock is decided on a later cycle
             return {"analyses": [{"symbol": symbol, "error": str(e), "waiting": True}]}
         except Exception as e:  # one stock failing must not abort the others
@@ -265,11 +267,12 @@ def build_cycle_graph(services: CycleServices, analysis_graph, decision_graph):
                 },
             )
             leads = [s for n, s in a["signals"].items() if roles.get(n) == LEAD]
-            if not any(s is not None and s.details is not None and s.details.tier == "rule" for s in leads):
-                # a stock the rule decided without asking the AI (swing-v8) says nothing about the AI's health
-                services.note_lead_health(
-                    any(s is not None and (s.degraded or bool(s.details and s.details.ai_failed)) for s in leads)
-                )
+            by_rule = any(s is not None and s.details is not None and s.details.tier == "rule" for s in leads)
+            if not by_rule and not a.get("remembered"):
+                # a stock the rule decided alone, or an answer kept from an earlier cycle, says nothing about the AI's health now
+                failed = [s for s in leads if s is not None and (s.degraded or (s.details and s.details.ai_failed))]
+                why = next((s.details.ai_error for s in failed if s.details and s.details.ai_error), "")
+                services.note_lead_health(bool(failed), why or "")
             results.append(SymbolResult(symbol, decision.action, decision.confidence, risk, status))
             if status and not services.settings.dry_run:
                 portfolio = services.refresh_portfolio()

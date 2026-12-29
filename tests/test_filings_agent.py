@@ -105,6 +105,7 @@ def test_a_block_the_second_ask_does_not_repeat_is_ignored(tmp_path):
 def test_when_the_ai_is_down_the_rule_buy_stands_and_the_outage_is_marked(tmp_path):
     sig = run(tmp_path, Script(LLMUnavailable("every model failed")))
     assert sig.action == Action.BUY and sig.details.ai_failed and not sig.degraded
+    assert sig.details.ai_error == "every model failed"
 
 
 def test_filings_older_than_30_days_are_not_shown(tmp_path):

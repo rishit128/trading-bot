@@ -78,6 +78,7 @@ class SignalDetails(BaseModel):
     block_rejected: Optional[str] = None  # why a block the model proposed was not accepted (no quote found, not repeated)
     good_news_ids: Optional[List[str]] = None  # filings read as good news (record only; ranks nothing yet)
     ai_failed: Optional[bool] = None  # the check could not run: the rule's call stands
+    ai_error: Optional[str] = None  # why it could not run, for the outage alert
 
 
 class AgentSignal(BaseModel):
