@@ -25,6 +25,8 @@ CACHE_DIR = Path("research_cache")  # the BSE -> NSE symbol map and the Angel On
 INSTRUMENT_FILE = "angel_instruments.json"  # refreshed on the first read of each day: the exchange moves stocks between series
 SWEEP = 2.0  # seconds between checks for bars whose five minutes have passed
 STALE_AFTER = 90.0  # seconds without a tick before the stream counts as down
+SILENT_AFTER = 120.0  # seconds without a tick, in the session, before the stream is closed and opened again
+STEADY = 600.0  # a stream that lasted this long is reconnected at once; one that keeps dropping waits longer each time
 SESSION_START, SESSION_END = dtime(9, 15), dtime(15, 30)
 LOGIN_FROM, LOGIN_UNTIL = (8, 45), (15, 40)  # IST: log in before the open, drop the stream after the close
 QUOTE_MODE = 2  # last price and the day's cumulative volume
@@ -242,7 +244,7 @@ def bar_row(symbol: str, ts: datetime, o: float, h: float, low: float, c: float,
 class AngelStream:
     """Streams the given stocks and saves each finished 5-minute bar. `run` keeps the stream up through the session, logging in
     afresh each day; a failed login or dropped stream is retried, and the first failure of a day is sent to `notify`. After a
-    (re)connect the bars the stream has not seen are fetched from Angel One's candles; until then `ready()` is False
+    (re)connect (also after SILENT_AFTER seconds without a tick) the bars the stream has not seen are fetched from Angel One's candles; until then `ready()` is False
     and the engines read Yahoo."""
 
     def __init__(
@@ -262,6 +264,8 @@ class AngelStream:
         self.api: Any = None  # the logged-in session, shared with src.data.angel_quotes
         self.prices: Dict[str, float] = {}
         self.last_tick = 0.0
+        self.live_on = ""  # the last day a price of that day arrived: on a holiday the silence is normal
+        self.connection = 0  # counts the connections, so a dropped one's backfill stops
         self.backfilled = False
         self.alerted_on = ""
         self.logged_in_on = ""
@@ -324,6 +328,7 @@ class AngelStream:
         price = message["last_traded_price"] / 100
         with self.lock:
             self.last_tick, self.prices[symbol] = time.monotonic(), price
+            self.live_on = max(self.live_on, datetime.fromtimestamp(stamp / 1000, IST).date().isoformat())
             self.builder.tick(
                 symbol,
                 datetime.fromtimestamp(stamp / 1000, timezone.utc),
@@ -370,6 +375,7 @@ class AngelStream:
         joined in the middle of is complete. Before the open nothing has traded today, so a stock with history needs no
         request: asking for a range that has not begun fails, and the retries kept the feed on Yahoo until about 10:05.
         `only`: just these stocks (symbol -> token), added mid-session; the stream's readiness is left as it is."""
+        connection = self.connection
         now = now or datetime.now(timezone.utc)
         local = now.astimezone(IST)
         if local.time() >= dtime(9, 20):
@@ -377,6 +383,8 @@ class AngelStream:
         before_open = local.time() < SESSION_START
         today, known, failed = local.date(), self.has_history(), 0
         for symbol, token in (only if only is not None else self.tokens).items():
+            if only is None and self.connection != connection:
+                return  # the stream has reconnected since: its own backfill does this
             if before_open and symbol in known:
                 continue
             start = today if symbol in known else today - timedelta(days=HISTORY_DAYS)
@@ -412,7 +420,7 @@ class AngelStream:
             self._insert(rows)
             time.sleep(CANDLE_PACE)
         log.info("Angel One backfill done for %d stocks (%d requests failed)", len(only or self.tokens), failed)
-        if only is None:
+        if only is None and self.connection == connection:
             self.backfilled = True
 
     def _alert_once(self, text: str) -> None:
@@ -438,22 +446,40 @@ class AngelStream:
         self._use_tokens(self.all_tokens)
         self.api, jwt, feed = login()
         self._tell_login()
-        ws = SmartWebSocketV2(jwt, os.environ["ANGEL_API_KEY"], os.environ["ANGEL_CLIENT_CODE"], feed)
+        ws = SmartWebSocketV2(jwt, os.environ["ANGEL_API_KEY"], os.environ["ANGEL_CLIENT_CODE"], feed, max_retry_attempt=0)
         ws.on_open = lambda _w: ws.subscribe("bars", QUOTE_MODE, [{"exchangeType": 1, "tokens": list(self.symbol_of)}])
         ws.on_data = self.on_tick
         ws.on_error = lambda _w, *e: log.warning("Angel One stream error: %s", e)
         stopped = threading.Event()
-        ws.on_close = lambda _w: stopped.set()
+        # SmartApi's own close handler takes too few arguments for the installed websocket-client, so it raises and on_close is
+        # never called: a dropped stream looked open for the rest of the day (7 of 10 sessions to 2026-12-28).
+        ws._on_close = lambda *_: stopped.set()
+
+        def connect() -> None:
+            try:
+                ws.connect()  # returns, or raises, when the connection ends
+            finally:
+                stopped.set()
+
         self.ws = ws
-        self.builder, self.backfilled = BarBuilder(), False
-        threading.Thread(target=ws.connect, daemon=True, name="angel-ws").start()
+        self.connection += 1
+        self.builder, self.backfilled, self.last_tick = BarBuilder(), False, time.monotonic()
+        threading.Thread(target=connect, daemon=True, name="angel-ws").start()
         threading.Thread(target=self.backfill, daemon=True, name="angel-backfill").start()
-        while not stopped.is_set() and self._in_hours():
+        while not stopped.is_set() and not self._silent() and self._in_hours():
             time.sleep(SWEEP)
             self.save()
-        self.ws = None
+        self.ws, self.backfilled = None, False
         ws.close_connection()
-        self.save(datetime.now(timezone.utc) + BAR)  # the last bar of the session
+        if not self._in_hours():
+            self.save(datetime.now(timezone.utc) + BAR)  # the last bar of the session (a dropped stream's is incomplete)
+
+    def _silent(self, now: Optional[datetime] = None) -> bool:
+        """No price for SILENT_AFTER seconds inside a session that has had prices today."""
+        local = (now or datetime.now(timezone.utc)).astimezone(IST)
+        if self.live_on != local.date().isoformat() or not SESSION_START <= local.time() < SESSION_END:
+            return False
+        return time.monotonic() - self.last_tick > SILENT_AFTER
 
     @staticmethod
     def _in_hours() -> bool:
@@ -466,10 +492,18 @@ class AngelStream:
             if not self._in_hours():
                 time.sleep(60)
                 continue
+            started = time.monotonic()
             try:
                 self._stream()
-                wait = 30.0
-                time.sleep(5)  # a stream that dropped is reconnected, not hammered
+                if not self._in_hours():
+                    wait = 30.0
+                    continue
+                steady = time.monotonic() - started >= STEADY
+                wait = 30.0 if steady else min(wait * 2, 600)
+                log.warning("Angel One stream dropped; reconnecting in %.0fs", 5 if steady else wait)
+                if not steady:
+                    self._alert_once("Angel One's price stream keeps dropping")
+                time.sleep(5 if steady else wait)  # reconnected, not hammered
             except Exception as e:
                 log.warning("Angel One stream failed (%s: %s); retrying in %.0fs", type(e).__name__, str(e)[:200], wait)
                 self._alert_once(f"Angel One stream or login failed ({type(e).__name__})")

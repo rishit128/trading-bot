@@ -1,4 +1,5 @@
 import os
+import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -403,3 +404,91 @@ def test_before_the_open_the_backfill_asks_only_for_stocks_without_history_and_t
     stream.api = SimpleNamespace(getCandleData=candles)
     stream.backfill(datetime(2026, 10, 22, 3, 16, tzinfo=timezone.utc))  # 08:46 IST
     assert asked == ["2"] and stream.backfilled
+
+
+def one_bar(model, symbol, when, close, **extra):
+    ts = when.astimezone(timezone.utc)
+    prices = dict(open=close, high=close, low=close, close=close, volume=1.0)
+    return model(symbol=symbol, ts=ts, day=when.date().isoformat(), **prices, **extra)
+
+
+def cut_feed(tmp_path):
+    """The stream stopped at 11:35 yesterday at 100; the archive has A's real close, 110. B is not archived."""
+    sessions = make_session_factory(f"sqlite:///{tmp_path / 'x.db'}")
+    with sessions() as s:
+        for symbol in ("A", "B"):
+            s.add(one_bar(AngelBarRecord, symbol, at(11, 35, day=21).astimezone(IST), 100.0, seen_at=at(11, 40, day=21)))
+            s.add(one_bar(AngelBarRecord, symbol, at(9, 15).astimezone(IST), 111.0, seen_at=at(9, 20)))
+        for when, close in ((at(11, 35, day=21), 100.0), (at(15, 25, day=21), 110.0)):
+            s.add(one_bar(IntradayBarRecord, "A", when.astimezone(IST), close, source="yahoo"))
+        s.commit()
+    return sessions
+
+
+def test_yesterdays_close_is_the_close_and_not_the_last_price_before_the_stream_was_cut(tmp_path):
+    out = AngelBars(cut_feed(tmp_path), FakeStream(), yahoo, mode="on", now_fn=lambda: at(9, 30))(["A", "B"])
+    a = out["A"]
+    assert list(a["Close"]) == [100.0, 110.0, 111.0] and list(a["Source"]) == ["angel", "yahoo", "angel"]
+    assert set(out["B"]["Source"]) == {"yahoo"}  # its close is unknown here: the whole stock is read from Yahoo
+
+
+def test_a_session_the_stream_missed_completely_still_gives_the_close(tmp_path):
+    sessions = make_session_factory(f"sqlite:///{tmp_path / 'x.db'}")
+    with sessions() as s:
+        s.add(one_bar(AngelBarRecord, "A", at(15, 25, day=20).astimezone(IST), 90.0, seen_at=at(15, 30, day=20)))
+        s.add(one_bar(AngelBarRecord, "A", at(9, 15).astimezone(IST), 111.0, seen_at=at(9, 20)))
+        s.add(one_bar(IntradayBarRecord, "A", at(15, 25, day=21).astimezone(IST), 110.0, source="yahoo"))
+        s.commit()
+    out = AngelBars(sessions, FakeStream(), yahoo, mode="on", now_fn=lambda: at(9, 30))(["A"])
+    assert list(out["A"]["Close"]) == [90.0, 110.0, 111.0]
+
+
+def test_a_silent_stream_is_dropped_only_in_a_session_that_has_had_prices(tmp_path):
+    stream = AngelStream(make_session_factory(f"sqlite:///{tmp_path / 'x.db'}"), ["SBIN"], {"SBIN": "3045"})
+    assert not stream._silent(at(11, 0))  # a holiday: no price today
+    stream.on_tick(None, tick("3045", at(10, 59), 100.0))
+    assert not stream._silent(at(11, 0))
+    stream.last_tick -= 1000
+    assert stream._silent(at(11, 0)) and not stream._silent(at(15, 35))
+    assert not stream._silent(at(11, 0, day=23))
+
+
+def test_a_closed_connection_ends_the_stream_and_saves_no_half_built_bar(tmp_path, monkeypatch):
+    """With the real SmartApi class and websocket-client: SmartApi's own close handler raises, so the drop went unnoticed."""
+    import src.data.angel as module
+
+    monkeypatch.setenv("ANGEL_API_KEY", "k")
+    monkeypatch.setenv("ANGEL_CLIENT_CODE", "c")
+    monkeypatch.setattr(module, "login", lambda: (None, "jwt", "feed"))
+    monkeypatch.setattr(module, "SWEEP", 0.01)
+    stream = AngelStream(make_session_factory(f"sqlite:///{tmp_path / 'x.db'}"), ["SBIN"], {"SBIN": "3045"})
+    monkeypatch.setattr(stream, "backfill", lambda: None)
+    monkeypatch.setattr(stream, "_in_hours", lambda: True)
+    saved = []
+    monkeypatch.setattr(stream, "save", lambda now=None: saved.append(now))
+    held = threading.Event()
+
+    def run_forever(app, **_):
+        app._callback(app.on_close, 1000, "bye")  # as websocket-client reports a close
+        held.wait(5)  # even if the connection thread itself lingers
+
+    monkeypatch.setattr("websocket.WebSocketApp.run_forever", run_forever)
+    worker = threading.Thread(target=stream._stream, daemon=True)
+    worker.start()
+    worker.join(3)
+    held.set()
+    assert not worker.is_alive() and not stream.ready()
+    assert not [now for now in saved if now is not None]
+
+
+def test_the_backfill_of_a_dropped_connection_does_not_mark_the_new_one_ready(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.data.angel.CANDLE_PACE", 0)
+    stream = AngelStream(make_session_factory(f"sqlite:///{tmp_path / 'x.db'}"), ["SBIN"], {"SBIN": "3045"})
+
+    def candles(_request):
+        stream.connection += 1  # the stream reconnects meanwhile
+        return {"data": []}
+
+    stream.api = SimpleNamespace(getCandleData=candles)
+    stream.backfill(now=at(8, 50))
+    assert not stream.backfilled

@@ -2006,3 +2006,20 @@ Weak = the average share under its 200-session average. Median worst fall / CAGR
 
 Both help in the crash (more than the same cut at the wrong dates does) and cost too much in 2022-26. The bot keeps buying as now.
 Returns are inflated by today's listings; compare rows, not levels.
+
+## Intraday: wrong previous close after a cut price stream (2026-12-29; data fix, no trading rule changed)
+SmartApi's close handler raises with the installed websocket-client, so a dropped Angel One stream looked open and was never
+reconnected: 7 of the 10 sessions from 12-15 to 12-28 ended early. The next morning "yesterday's close" was the last price before the cut.
+Replayed at 09:30 on 500 stocks, wrong closes and gap-only signals, before and after the fix:
+
+| Session | Wrong closes before | after | Gap signals before | after |
+|---|---|---|---|---|
+| 12-14 (feed whole the day before) | 0 | 0 | 8 | 8 |
+| 12-18 | 390 | 0 | 50 | 12 |
+| 12-23 | 267 | 0 | 6 | 4 |
+| 12-24 | 269 | 0 | 10 | 5 |
+
+At least 6 of gap-only's 9 entries from 12-21 to 12-24 were not gaps; 11 ORB and 2 news entries also used a wrong close. Now the stream is
+reopened when it closes or is silent for two minutes, a bar cut in half is not saved, and a session with missing bars takes them from
+the archive (or the stock from Yahoo). /market's breadth had the same fault. The intraday forward tests restart on 2026-12-30;
+earlier trades are history only. Older results that used those mornings (12-16 to 12-29) should not be used as evidence.

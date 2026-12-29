@@ -101,3 +101,21 @@ def test_with_regime_adds_the_label_to_the_record_without_touching_the_decision(
     assert out.skip == "near the circuit" and out.note == {"spread_pct": 0.1, "market": "BEAR/CALM/WEAK", "crude_1m": 0.0623}
     none = with_regime(lambda s, p: EntryContext(None, {"a": 1}), SimpleNamespace(current=lambda: None))("AAA", 1.0)
     assert none.note == {"a": 1}
+
+
+def test_live_breadth_uses_the_real_close_when_the_stream_was_cut_yesterday(tmp_path):
+    from src.database import AngelBarRecord, IntradayBarRecord
+
+    sessions = make_session_factory(f"sqlite:///{tmp_path / 'x.db'}")
+
+    def row(model, symbol, when, close, **extra):
+        prices = dict(open=close, high=close, low=close, close=close, volume=1.0)
+        return model(symbol=symbol, ts=when, day=f"2026-10-{when.day}", **prices, **extra)
+
+    with sessions() as s:
+        for i in range(20):
+            s.add(row(AngelBarRecord, f"S{i}", at(21, 11, 35), 100.0, seen_at=at(21, 11, 40)))
+            s.add(row(IntradayBarRecord, f"S{i}", at(21, 15, 25), 110.0, source="yahoo"))
+            s.add(row(AngelBarRecord, f"S{i}", at(22, 9, 15), 105.0, seen_at=at(22, 9, 20)))
+        s.commit()
+    assert live_breadth(sessions, at(22, 10, 5))["advancers"] == 0

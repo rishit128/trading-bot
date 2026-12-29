@@ -34,7 +34,7 @@ from src.research.significance import units_needed  # noqa: E402
 from src.versions import CALLS_VERSION, GAPONLY_VERSION, INTRADAY_VERSION, NEWS_VERSION, STRATEGY_VERSION  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-FREEZE = "2026-12-21"  # earliest full session for the new intraday risk rules
+FREEZE = "2026-12-30"  # first full session with the right previous close (STRATEGY.md, 2026-12-29); was 2026-12-21
 MIN_DATES, T_GO, DRIFT_Z, VANISH_SHARE = 30, 2.0, -2.0, 0.10
 
 
@@ -55,7 +55,7 @@ ACCOUNTS = {
     "gaponly": Account("gaponly.db", GAPONLY_VERSION, 0.0025, None, "", True),
     "news": Account("news.db", NEWS_VERSION, 0.0025, None, "", True),
     "calls": Account("broker_calls.db", CALLS_VERSION, 0.0025, None, "", True),
-    "swing": Account("trading.db", STRATEGY_VERSION, 0.03, 0.081, "10-year live-configuration backtest", False, "2026-11-16"),
+    "swing": Account("trading.db", STRATEGY_VERSION, 0.03, 0.081, "10-year live-configuration backtest", False, "2026-12-09"),
 }
 
 

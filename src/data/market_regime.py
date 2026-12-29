@@ -15,6 +15,7 @@ from typing import Callable, Dict, Optional
 import pandas as pd
 from sqlalchemy import select
 
+from src.data.angel_bars import archived_last_session
 from src.data.angel_quotes import EntryContext
 from src.data.india import IST
 from src.database import AngelBarRecord
@@ -80,7 +81,7 @@ def tone_of(breadth: float) -> str:
 
 def live_breadth(sessions, now: datetime) -> Optional[Dict[str, float]]:
     """From the saved Angel One bars: stocks whose latest price today is above (advancers) or below (decliners) their previous
-    session's last close. None until about 20 stocks have a bar today."""
+    session's last close (from the archive when it has that session). None until about 20 stocks have a bar today."""
     today = now.astimezone(IST).date()
     since = (today - timedelta(days=7)).isoformat()
     with sessions() as s:
@@ -99,6 +100,10 @@ def live_breadth(sessions, now: datetime) -> Optional[Dict[str, float]]:
     if not earlier:
         return None
     previous = last[earlier].ffill(axis=1).iloc[:, -1]
+    saved = archived_last_session(sessions, today)  # whole even when the stream was cut that day
+    if len(saved) and saved["day"].iloc[0] >= earlier[-1]:
+        closes = saved.groupby("symbol")["Close"].last()
+        previous = closes.combine_first(previous)
     both = pd.DataFrame({"now": last[today.isoformat()], "before": previous}).dropna()
     if len(both) < 20:
         return None
