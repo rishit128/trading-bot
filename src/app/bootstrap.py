@@ -16,6 +16,7 @@ from src.app.portfolio_agent import (
     strip_html,
     to_html,
 )
+from src.app.rebound import status as rebound_status
 from src.app.reports import print_positions
 from src.app.wiring import (
     build_market_wiring,
@@ -100,6 +101,7 @@ def build_pipeline(live: bool) -> TradingPipeline:
             "/research_start": (PortfolioCommand.RESEARCH_START_HELP, portfolio.research_start),
             "/research_stop": (PortfolioCommand.RESEARCH_STOP_HELP, portfolio.research_stop),
             "/market": ("the market now: trend, risk (VIX) and today's breadth", market_report),
+            "/rebound": ("Market Rebound paper account positions and trades", rebound_status),
             "/shadow": ("the record-only tests: the latest numbers and verdicts", latest_summary),
         }
         if real is not None:

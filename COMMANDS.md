@@ -56,6 +56,9 @@ python main.py --loop 30          # repeat every 30 min while NSE is open (dry r
 python main.py --loop 30 --live   # same, but trade in the built-in paper simulator
 python main.py --intraday [--live]     # intraday breakout engine, its own paper account
 python main.py --intraday-report       # the intraday accounts (breakout, gap-only, news, broker calls): positions, history, status
+python main.py --rebound              # update the Market Rebound paper account from saved bars
+python main.py --rebound-report       # show Market Rebound cash, positions and recent closed trades
+python main.py --rebound-refresh      # refresh the benchmark and update the paper account
 ```
 **Don't start a second copy while the background bots are running** — they'd fight over the same Telegram bot and databases.
 
@@ -96,3 +99,8 @@ scripts/audit_intraday.py                  # does the intraday rule beat a rando
 scripts/backtest_live_config.py [--index 0|50|100|500]   # the live swing setup on 10 years of history (0 = every NSE stock)
 ```
 Run any of these with `python scripts/<name>.py` (some accept `--help` for their options).
+
+Market Rebound has a separate `rebound.db` ledger funded with ₹25,000 of virtual cash.
+The watchdog updates it after the market close when the existing cron job is installed.
+It records signals at the close and books paper fills at the next session's archived open.
+The ledger uses the available archived stock universe, and a missing session is held for retry.

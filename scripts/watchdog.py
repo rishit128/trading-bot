@@ -105,6 +105,18 @@ def main() -> None:
     plan = decide(gather(now, state), state.get("boot_id"), state.get("sent", []))
     if plan.restart:
         subprocess.run([str(ROOT / "scripts" / "start_bots.sh")], check=False)  # nosec B603
+    if now.weekday() < 5 and now.hour in (16, 17, 18) and now.minute < 10:
+        day = now.date().isoformat()
+        attempt = now.strftime("%Y-%m-%d %H")
+        last_mark = _scalar("rebound.db", "select day from paper_account where id=1")
+        if last_mark != day and state.get("rebound_attempt") != attempt:
+            state["rebound_attempt"] = attempt
+            try:
+                subprocess.run(  # nosec B603
+                    [sys.executable, str(ROOT / "main.py"), "--rebound-refresh"], cwd=ROOT, timeout=90, check=False
+                )
+            except subprocess.TimeoutExpired:
+                print(f"{now:%H:%M} Market Rebound data update timed out")
     sent = list(state.get("sent", []))
     if plan.alerts:
         from src.config import load_settings  # noqa: F401  (loads .env)

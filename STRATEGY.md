@@ -1982,3 +1982,27 @@ the last 20 with a 5% rise on 3x the median volume, those candidates bought firs
 -43.8% against +99% / 0.48 / -53.6%; last 3 years: -11% / -0.03 / -47.5% against +178% / 1.57 / -33.6%. Fails the gate (the
 recent market reverses it). The footprint was common (84 of 226 candidates a day lately), so it is not the same thing as a
 filing read as good news; S9 tests that one forward.
+
+## AI outage alert (2026-12-23; alerting only, no trading rule changed)
+OpenRouter refused the key (401) from 2026-12-10 12:17 to 2026-12-16 10:32 IST, so rule BUYs went ahead without the filings check.
+The alert logic would have sent one message, on 12-11, without a cause, and answers kept from earlier cycles hid the first day's
+failures. Now only questions asked in the cycle count; the alert names the cause and what to do, returns on each day the outage
+lasts, and is also written to logs/bot.log. A lone failure alerts when it repeats on the next cycle.
+
+## Swing replacements on an untouched 2006-2016 holdout (2026-12-23; script removed 2026-12-25): FAIL
+Three finalists from 2018-2026 (residual-momentum rank without the stop; the same with the stop and 12 slots; quarterly review) were
+run once against the live rules. None beat live on CAGR in more than 35% of 40 market subsets in 2011-16 (70% needed), so swing-v8
+stays. The live rules' median fall in 2006-11 was -66% (stock part only, without the ETF sleeve, exposure cap or drawdown pause).
+Full report: docs/trading/swing-improvement-report-2026-12-23.md. That period is used: it cannot be an untouched holdout again.
+
+## Swing: buy less, or wait, while the market is weak (2026-12-25; script removed the same day; the owner's question): none passed
+Weak = the average share under its 200-session average. Median worst fall / CAGR, against buying as now:
+
+| | 2006-11 (crash) | 2011-16 | 2017-22 | 2022-26 |
+|---|---|---|---|---|
+| now | -64.3% / 4.7% | -27.7% / 38.7% | -49.0% / 12.0% | -33.3% / 30.3% |
+| half size while weak | -54.2% / 7.9% | -26.4% / 33.5% | -42.2% / 11.7% | -32.3% / 19.2% |
+| wait until it turns up | -58.7% / 7.1% | -27.7% / 37.6% | -49.4% / 11.8% | -41.7% / 26.1% |
+
+Both help in the crash (more than the same cut at the wrong dates does) and cost too much in 2022-26. The bot keeps buying as now.
+Returns are inflated by today's listings; compare rows, not levels.

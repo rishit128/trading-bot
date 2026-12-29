@@ -52,6 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
     intraday.add_argument(
         "--intraday-report", action="store_true", help="positions, trade history and status of the intraday paper accounts"
     )
+    rebound = parser.add_argument_group("Market Rebound paper account")
+    rebound.add_argument("--rebound", action="store_true", help="update Market Rebound from saved market data")
+    rebound.add_argument("--rebound-report", action="store_true", help="show Market Rebound cash, positions and trades")
+    rebound.add_argument("--rebound-refresh", action="store_true", help="refresh the benchmark and update Market Rebound")
     reports = parser.add_argument_group("reports and checks (read-only)")
     reports.add_argument("--screen", action="store_true", help="only scan the whole market and print the candidates")
     reports.add_argument("--graph", action="store_true", help="print the LangGraph decision workflow as a Mermaid diagram")
@@ -93,6 +97,13 @@ def main() -> None:
         sys.exit(run_portfolio_agent(args.show, args.otp_from, not args.no_ai))
     if args.intraday:
         run_intraday(args.live)
+    elif args.rebound or args.rebound_refresh or args.rebound_report:
+        from src.app.rebound import report, run
+
+        if args.rebound_report:
+            report()
+        else:
+            run(refresh=args.rebound_refresh)
     elif args.intraday_report:
         show_intraday_reports(load_settings_or_exit())
     elif report := next((fn for name, fn in REPORT_COMMANDS if getattr(args, name)), None):
