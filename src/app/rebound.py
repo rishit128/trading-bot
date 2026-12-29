@@ -1,5 +1,6 @@
-"""Market Rebound paper account. Process completed sessions using archived opens."""
+"""Market Rebound paper account. Process completed sessions using daily candles."""
 
+import fcntl
 import json
 import logging
 import sqlite3
@@ -9,81 +10,37 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import select, text
 
-from src.data.india import IST
-from src.data.market_data import fetch_daily_bars
+from src.data.india import IST, IndiaClock
+from src.data.rebound_daily import DailyFeed, volatility
 from src.database import ControlFlag, PaperAccountRecord, PaperPositionRecord, PaperTradeRecord, make_session_factory
 from src.engine.costs import SLIPPAGE, india_delivery_fees
-from src.engine.rebound_signal import select_baskets
+from src.engine.rebound_signal import liquid_peers, setup
 
 log = logging.getLogger(__name__)
 
 NAME = "Market Rebound"
 CAPITAL, TICKET, HOLD_SESSIONS = 25_000.0, 5_000.0, 20
-ACTIVATION = "2026-12-24"
+ACTIVATION = "2026-12-29"
+STRATEGY = "Confirmed Rebound · liquid 500"
 STATE_KEY = "rebound_state"
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def benchmark(refresh):
-    path = ROOT / "research_cache/angel_daily_etf/NIFTYBEES.pkl"
-    cached = pd.read_pickle(path).Close if path.exists() else pd.Series(dtype=float)
-    if refresh:
-        try:
-            fresh = fetch_daily_bars("NIFTYBEES", suffix=".NS", period="3mo", timeout=8)
-        except Exception:
-            log.warning("Market Rebound benchmark refresh failed", exc_info=True)
-        else:
-            if fresh is not None:
-                cached = fresh.Close.combine_first(cached)
-    cached.index = pd.DatetimeIndex(cached.index).tz_localize(None).normalize()
-    return cached.sort_index()
-
-
-def archive(days, sectors):
-    uri = (ROOT / "intraday.db").as_uri() + "?mode=ro"
-    start = (pd.Timestamp(ACTIVATION) - pd.Timedelta(days=45)).date().isoformat()
-    with sqlite3.connect(uri, uri=True) as connection:
-        rows = pd.read_sql_query(
-            """SELECT day, symbol, min(ts) AS first, max(ts) AS last,
-                      count(*) AS bars, sum(volume) AS volume
-               FROM intraday_bars WHERE day >= ? AND day <= ?
-               GROUP BY day, symbol""",
-            connection,
-            params=(start, days[-1].date().isoformat()),
-        )
-        complete = rows[
-            rows["first"].str.slice(11, 16).eq("03:45") & rows["last"].str.slice(11, 16).eq("09:55") & rows.bars.eq(75)
-        ]
-        complete = complete[complete.symbol.isin(sectors)].copy()
-        quotes = [
-            (
-                connection.execute("SELECT open FROM intraday_bars WHERE symbol=? AND ts=?", (row.symbol, row.first)).fetchone()[
-                    0
-                ],
-                connection.execute("SELECT close FROM intraday_bars WHERE symbol=? AND ts=?", (row.symbol, row.last)).fetchone()[
-                    0
-                ],
-            )
-            for row in complete.itertuples()
-        ]
-    complete["open"] = [quote[0] for quote in quotes]
-    complete["close"] = [quote[1] for quote in quotes]
-    complete["turnover"] = complete.close * complete.volume
-    complete["day"] = pd.to_datetime(complete.day)
-    panels = complete.set_index(["day", "symbol"])[["open", "close", "turnover"]].unstack().reindex(days)
-    return tuple(panels[column] for column in ("open", "close", "turnover"))
 
 
 def apply_session(session, account, state, day, open_prices, close_prices, candidates):
     """Save the session's opening fills, close mark and next-open signal together."""
     time = datetime.combine(day.date(), datetime.min.time(), tzinfo=IST) + timedelta(hours=9, minutes=15)
     positions = list(session.scalars(select(PaperPositionRecord)))
+    stopping = state.get("stop_pending", False)
     if positions:
         state["held_sessions"] += 1
         remaining = []
         for pos in positions:
             price = open_prices.get(pos.symbol)
-            if state["held_sessions"] < HOLD_SESSIONS or pd.isna(price) or not 0.5 < price / pos.avg_price < 1.8:
+            if (
+                (not stopping and state["held_sessions"] < HOLD_SESSIONS)
+                or pd.isna(price)
+                or not 0.5 < price / pos.avg_price < 1.8
+            ):
                 remaining.append(pos)
                 continue
             sale = price * (1 - SLIPPAGE)
@@ -100,7 +57,7 @@ def apply_session(session, account, state, day, open_prices, close_prices, candi
                     exit_price=sale,
                     opened_at=pos.opened_at,
                     closed_at=time,
-                    reason="TIME",
+                    reason="BASKET_STOP" if stopping else "TIME",
                     fees=fees,
                     net_pnl=proceeds - principal - fees,
                 )
@@ -132,50 +89,77 @@ def apply_session(session, account, state, day, open_prices, close_prices, candi
         else marks.get(pos.symbol, pos.avg_price)
         for pos in positions
     }
-    account.last_mark = account.cash + sum(pos.qty * state["marks"][pos.symbol] for pos in positions)
+    marked = sum(pos.qty * state["marks"][pos.symbol] for pos in positions)
+    principal = sum(pos.qty * pos.avg_price for pos in positions)
+    state["stop_pending"] = bool(positions and (stopping or marked <= 0.95 * principal))
+    account.last_mark = account.cash + marked
 
 
-def update(benchmark_close, open_prices, close, turnover, sectors, sessions):
-    candidates = select_baskets(open_prices, close.assign(NIFTYBEES=benchmark_close), turnover, sectors, ACTIVATION)
-    with sessions.begin() as session:
-        session.execute(text("BEGIN IMMEDIATE"))
-        account = session.get(PaperAccountRecord, 1)
-        checkpoint = session.get(ControlFlag, STATE_KEY)
-        if account is None:
-            account = PaperAccountRecord(id=1, cash=CAPITAL, initial_cash=CAPITAL, last_mark=CAPITAL)
-            checkpoint = ControlFlag(key=STATE_KEY, value=json.dumps({"pending": [], "held_sessions": 0}))
-            session.add_all([account, checkpoint])
-        state = json.loads(checkpoint.value)
-        for i, day in enumerate(benchmark_close.index):
-            label = day.date().isoformat()
-            if label < ACTIVATION or (account.day and label <= account.day):
+def update(market, vix, sectors, sessions, feed):
+    for day in market.loc[ACTIVATION:].index:
+        label = day.date().isoformat()
+        with sessions() as session:
+            account = session.get(PaperAccountRecord, 1)
+            if account and account.day and label <= account.day:
                 continue
-            if close.loc[day].notna().sum() == 0:
-                break
-            selected = [symbol for symbol, _ in candidates.get(i, [])]
-            apply_session(session, account, state, day, open_prices.loc[day], close.loc[day], selected)
-            session.flush()
-        checkpoint.value = json.dumps(state)
+            checkpoint = session.get(ControlFlag, STATE_KEY)
+            state = json.loads(checkpoint.value) if checkpoint else {"pending": [], "held_sessions": 0}
+            held = list(session.scalars(select(PaperPositionRecord.symbol)))
+        history = market.loc[:day]
+        quotes = {s: feed.bars(s, day).loc[day] for s in held or state["pending"]}
+        opens = {s: q.Open for s, q in quotes.items()}
+        closes = {s: q.Close for s, q in quotes.items()}
+        confirmed = state.pop("watch", []) if history.iloc[-1] > history.iloc[-2] else []
+        watch = []
+        if setup(history, vix):
+            window = history.tail(20)
+            watch = liquid_peers(*feed.panels(window.index, sectors), sectors, window)
+        with sessions.begin() as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            account = session.get(PaperAccountRecord, 1)
+            if account is None:
+                account = PaperAccountRecord(id=1, cash=CAPITAL, initial_cash=CAPITAL, last_mark=CAPITAL)
+                session.add(account)
+            if account.day and label <= account.day:
+                continue
+            apply_session(session, account, state, day, opens, closes, confirmed)
+            state["watch"] = watch
+            state["strategy"] = STRATEGY
+            session.merge(ControlFlag(key=STATE_KEY, value=json.dumps(state)))
 
 
 def run(refresh=False):
-    sessions = make_session_factory(f"sqlite:///{ROOT / 'rebound.db'}")
-    series = benchmark(refresh)
-    now = datetime.now(IST)
-    cutoff = pd.Timestamp(now.date())
-    series = series.loc[series.index < cutoff] if (now.hour, now.minute) < (15, 30) else series.loc[:cutoff]
-    sectors = json.loads((ROOT / "research_cache/sectors.json").read_text())
-    if series.empty or series.index[-1] < pd.Timestamp(ACTIVATION):
-        with sessions.begin() as session:
-            session.execute(text("BEGIN IMMEDIATE"))
-            if session.get(PaperAccountRecord, 1) is None:
-                session.add(PaperAccountRecord(id=1, cash=CAPITAL, initial_cash=CAPITAL, last_mark=CAPITAL))
-                session.add(ControlFlag(key=STATE_KEY, value=json.dumps({"pending": [], "held_sessions": 0})))
-    else:
-        series = series.loc[(pd.Timestamp(ACTIVATION) - pd.Timedelta(days=45)) :]
-        prices = archive(series.index, sectors)
-        update(series, *prices, sectors, sessions)
-    report()
+    with (ROOT / "research_cache/rebound.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sessions = make_session_factory(f"sqlite:///{ROOT / 'rebound.db'}")
+        now = datetime.now(IST)
+        end = pd.Timestamp(IndiaClock().last_completed_session(now))
+        feed = DailyFeed(refresh)
+        market = feed.bars("NIFTYBEES", end).Close
+        if market.empty or market.index[-1] != end or len(market) < 20:
+            raise RuntimeError(f"Benchmark incomplete through {end.date()}, retry required")
+        prior = pd.read_pickle(ROOT / "research_cache/angel_daily_etf/NIFTYBEES.pkl").Close
+        market = market.combine_first(prior.loc[:end]).sort_index()
+        calendar = IndiaClock().cal
+        if end.date() <= calendar.last_session.date():
+            expected = (
+                calendar.sessions_in_range(max(pd.Timestamp(ACTIVATION), end - pd.Timedelta(days=60)), end)
+                if end >= pd.Timestamp(ACTIVATION)
+                else []
+            )
+            if any(pd.Timestamp(d.date()) not in market.index for d in expected):
+                raise RuntimeError("Missing benchmark sessions, retry required")
+        sectors = json.loads((ROOT / "research_cache/sectors.json").read_text())
+        vix = volatility(refresh, market.index[-2])
+        update(market, vix, sectors, sessions, feed)
+        log.info(
+            "%s: benchmark through %s, prior five %.2f%%, session %.2f%%",
+            STRATEGY,
+            end.date(),
+            100 * (market.iloc[-2] / market.iloc[-7] - 1),
+            100 * (market.iloc[-1] / market.iloc[-2] - 1),
+        )
+        report()
 
 
 def status():
@@ -194,6 +178,11 @@ def status():
         f"{NAME} · Paper account | cash ₹{cash:,.2f} | equity ₹{equity:,.2f}",
         f"Through {day or 'no complete session yet'} | closed trades {trades[0]} | realized net ₹{trades[1]:,.2f}",
     ]
+    lines.append(f"Strategy: {STRATEGY} from {ACTIVATION}")
+    if state.get("watch"):
+        lines.append("Awaiting a second positive session: " + ", ".join(state["watch"]))
+    if state.get("stop_pending"):
+        lines.append("Basket stop triggered, exit at next available open")
     if state["pending"]:
         lines.append("Pending next open: " + ", ".join(state["pending"]))
     lines.extend(f"OPEN {symbol} × {qty} at ₹{price:,.2f}" for symbol, qty, price in positions)

@@ -103,4 +103,14 @@ Run any of these with `python scripts/<name>.py` (some accept `--help` for their
 Market Rebound has a separate `rebound.db` ledger funded with ₹25,000 of virtual cash.
 The watchdog updates it after the market close when the existing cron job is installed.
 It records signals at the close and books paper fills at the next session's archived open.
-The ledger uses the available archived stock universe, and a missing session is held for retry.
+From 29 December 2026 the paper account uses Confirmed Rebound. A five-session
+NIFTYBEES drop of at least 3%, elevated prior India VIX (top quartile) and a 1%
+bounce trigger the daily scan. It ranks mapped stocks by 20-session median traded
+value, keeps the top 500, then watches up to five same-sector peers closest to flat.
+A second positive market close queues next-open entries at ₹5,000 per stock.
+A 5% closing basket loss queues an exit at the next open. Otherwise the holding
+period is 20 sessions. Gaps can produce losses larger than 5%.
+The scan uses Yahoo daily bars and Angel One data with a separate local cache.
+Insufficient coverage blocks the session for retry. The optional user timer runs
+at 16:05, 18:05 and 20:05 IST on weekdays. The original research script still
+replays the legacy rule. Use scripts/research_rebound_confirmation.py for comparison.
