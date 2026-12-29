@@ -9,7 +9,7 @@ Where the AI is used, where it is not, and how its failures are contained.
 | **The filings check** (swing-v8): for a rule BUY whose stock has filings or a broker call in the last 30 days, one call that may BLOCK the buy for a listed, quoted reason (checked in code, repeated once) | `agents/filings`, prompt `filings-v1` | `FilingsVerdict` → `AgentSignal` (the rule's BUY, or HOLD when blocked) | `combine_signals` → the risk engine |
 | Labelling exchange filings (event type, direction, key numbers) for the news account and the filings check | `news/watcher.py` | the `news_filings` rows | the news account, the filings check |
 | The portfolio note: a short plain-language note on your real holdings | `app/portfolio_agent.py` | one string | Telegram, **never an order** |
-| Nothing else. The breakout, gap-only and broker-calls accounts use **no AI**. | | | |
+| Nothing else. The breakout and gap-only accounts use **no AI**. | | | |
 
 The check's job is narrow on purpose: the earlier analyst designs (chart + Yahoo company data + market, with a critic; removed
 2026-12-08) blocked on bad data and changed their answers when asked again (STRATEGY.md, 2026-12-08). Whether the block adds

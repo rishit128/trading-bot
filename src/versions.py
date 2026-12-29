@@ -78,11 +78,6 @@ GAPONLY_VERSION = "gaponly-v7"
 # The news-catalyst paper strategy (its own account): a material exchange filing, read by the AI, traded long by fixed
 # rules (src.news.strategy).
 NEWS_VERSION = "news-v6"  # v5: v4 plus the trade-to-trade check of orb-v5; v2: gap floor 0% (was +2%), live order-book veto; v3: rule A until 12:00, filings after 14:30 roll over, no entry into an F&O short build-up; v4: rule A holds its stop within 0.6-3% instead of refusing the setup, no order-book balance veto (the spread veto stays)
-# The broker-calls paper account (its own account, Rs 30,000): the broker's Intraday BUY calls, followed (src.intraday.calls).
-# calls-v2 (2026-11-06): 3 positions sharing Rs 28,000 of the Rs 30,000, about Rs 9,333 each (was the shared 5 x 20%).
-# calls-v3 (2026-11-12, the owner's decision; NOT proven): a call is not followed while under 40% of stocks are above their
-# previous close (the regime's live breadth): a long against a falling market.
-CALLS_VERSION = "calls-v4"
 
 VERSIONS = {
     "feature": FEATURE_VERSION,

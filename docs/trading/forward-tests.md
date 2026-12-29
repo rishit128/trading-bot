@@ -11,7 +11,7 @@ checks on 10-23 and 10-26; news v1 to v3 in five days; swing-v3, technical-v13 a
 some changes went live without a version bump. A paper result that mixes rules is not evidence for any of them.
 
 ## Rules
-1. **Frozen versions.** The earliest full session for orb-v10, gaponly-v7, news-v6 and calls-v4 is 2026-12-30
+1. **Frozen versions.** The earliest full session for orb-v10, gaponly-v7 and news-v6 is 2026-12-30
    (was 2026-12-21; restarted because a cut price stream gave wrong previous closes, STRATEGY.md 2026-12-29).
    If deployed later, use the first full session after activation. Keep the previous cohorts separate.
    Swing is frozen at swing-v8 from 2026-12-09, its first bar (moved 2026-12-29: the old date still counted swing-v7 buys). Earlier intraday results used different execution rules and are history only.

@@ -420,8 +420,8 @@ def test_the_gap_engine_is_not_given_the_calls():
     import src.app.intraday_cli as cli
 
     source = inspect.getsource(cli.run_intraday)
-    # only the breakout engine and the broker-calls account get them
-    assert source.count("house_calls_fn") == 2 and "GAP-ONLY" in inspect.getsource(cli)
+    # only the breakout engine gets them
+    assert source.count("house_calls_fn") == 1 and "GAP-ONLY" in inspect.getsource(cli)
 
 
 def test_snapshot_times_are_handled_in_utc_and_ist(tmp_path):

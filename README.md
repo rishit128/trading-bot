@@ -44,7 +44,7 @@ python main.py --loop 30       # repeat every 30 min while NSE is open (dry run)
 python main.py --loop 30 --live   # same, but trade in the built-in paper simulator
 python main.py --positions     # every open position (P&L, buy date), closed-trade history, overall status
 python main.py --intraday [--live]   # intraday breakout engine, own paper account (dry run without --live); backtest lost, see STRATEGY.md
-python main.py --intraday-report     # the intraday accounts (breakout, gap-only, news, broker calls): positions, history, status
+python main.py --intraday-report     # the intraday accounts (breakout, gap-only, news): positions, history, status
 python main.py --report        # paper account: equity, trades, win rate, fees, exits
 python main.py --graph         # print the LangGraph workflows as Mermaid diagrams
 python main.py --check         # test keys and connectivity (OpenRouter, broker, Yahoo, Telegram) and exit

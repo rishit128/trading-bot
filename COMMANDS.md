@@ -12,7 +12,7 @@ pgrep -af main.py                          # are both running? (--loop 30 --live
 tail -f logs/watchdog.log                  # what the watchdog found and did (scripts/watchdog.py, every 2 minutes from cron)
 ./venv/bin/python scripts/shadow_report.py # record-only tests: news-backed breakouts, AI against the rule, the 09:30 feed check
 tail -f logs/bot.log                       # watch the swing bot live (Ctrl+C stops watching, not the bot)
-tail -f logs/intraday.log                  # watch the intraday engines (ORB, gap-only, news, broker calls)
+tail -f logs/intraday.log                  # watch the intraday engines (ORB, gap-only, news)
 pkill -f "main.py --loop"; pkill -f "main.py --intraday"                              # stop both
 pkill -f "main.py --loop"; pkill -f "main.py --intraday"; sleep 5; ./scripts/start_bots.sh   # restart (after changing .env or code)
 ```
@@ -55,7 +55,7 @@ python main.py                    # one dry-run cycle: scan + AI + risk check, r
 python main.py --loop 30          # repeat every 30 min while NSE is open (dry run)
 python main.py --loop 30 --live   # same, but trade in the built-in paper simulator
 python main.py --intraday [--live]     # intraday breakout engine, its own paper account
-python main.py --intraday-report       # the intraday accounts (breakout, gap-only, news, broker calls): positions, history, status
+python main.py --intraday-report       # the intraday accounts (breakout, gap-only, news): positions, history, status
 python main.py --rebound              # update the Market Rebound paper account from saved bars
 python main.py --rebound-report       # show Market Rebound cash, positions and recent closed trades
 python main.py --rebound-refresh      # refresh the benchmark and update the paper account

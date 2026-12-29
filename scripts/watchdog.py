@@ -26,7 +26,6 @@ INTRADAY_DBS = {
     "ORB": "intraday.db",
     "gap-only": "gaponly.db",
     "news": "news.db",
-    "broker calls": "broker_calls.db",
 }
 KEEP_KEYS = 200
 

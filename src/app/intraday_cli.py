@@ -1,6 +1,6 @@
 """Launcher for the intraday engines, each in its own paper account (dry run unless live), stepped together every five
-minutes: the opening-range breakout, gap-only (the 2% gap bought at 09:30, no breakout), the news-catalyst engine
-(exchange filings read by the AI, with its filing watcher in a background thread) and the broker-calls account."""
+minutes: the opening-range breakout, gap-only (the 2% gap bought at 09:30, no breakout), and the news-catalyst engine
+(exchange filings read by the AI, with its filing watcher in a background thread)."""
 
 import dataclasses
 import os
@@ -11,7 +11,6 @@ from typing import Any, Callable, Dict, NamedTuple, Optional, Set
 from sqlalchemy import select
 
 from src.app.wiring import (
-    calls_db_url,
     gaponly_db_url,
     intraday_db_url,
     load_settings_or_exit,
@@ -30,7 +29,6 @@ from src.data.market_regime import RegimeProvider, with_regime
 from src.data.sectors import load_sectors
 from src.database import DecisionRecord, PaperPositionRecord, make_session_factory
 from src.engine.costs import intraday_fees
-from src.intraday.calls import CALLS_CASH, CallsEngine
 from src.intraday.engine import IntradayEngine, run_together
 from src.intraday.strategy import (
     GAP_ONLY_ENTRY_UNTIL,
@@ -157,26 +155,6 @@ def run_intraday(live: bool) -> None:
     news = build_news_engine(settings, universe, bars, notify, live, angel) if settings.news_engine else None
     if news is not None:
         engines.append(news)  # its AI work runs in the watcher's thread, and it must not delay the 09:30 gap step
-    calls_account = make_paper_broker(
-        dataclasses.replace(settings, paper_initial_cash=CALLS_CASH), calls_db_url(), fees=intraday_fees, stream=stream
-    )
-    engines.append(
-        CallsEngine(
-            calls_account,
-            [],
-            calls_account.clock,
-            fetch_bars=bars,
-            notify=notify,
-            live=live,
-            risk_pct=settings.intraday_risk_pct,
-            max_daily_loss_pct=settings.intraday_max_daily_loss_pct,
-            house_calls_fn=house_calls.current,
-            breadth_fn=angel.breadth if angel else None,
-            # the same Angel One entry checks as the other accounts: the market context is recorded with each signal (it
-            # was missing here, so this account's trades could not be split by market) and a trade-to-trade stock is refused
-            context_fn=angel.context if angel else None,
-        )
-    )
     mode = "PAPER ORDERS (separate intraday accounts)" if live else "DRY RUN (signals only)"
     print(f"intraday: opening-range breakout on {len(universe)} stocks [{label}], {mode}; square-off 15:15 IST")
     print(
@@ -203,11 +181,6 @@ def run_intraday(live: bool) -> None:
             "news-catalyst (own account): exchange filings (BSE feed, NSE as backup) read by the AI; long only on material "
             "news by fixed rules (STRATEGY.md, News-Catalyst v1). Untested: paper only"
         )
-    print(
-        f"broker calls (own account, Rs {CALLS_CASH:,.0f}): follows the broker's Intraday BUY calls, "
-        "except while under 40% of stocks are up (calls-v3); needs /research_start each day. "
-        "Not proven: paper only"
-    )
     if notify:
         for running in engines:
             notify(f"[{running.label}] started: {mode}")
@@ -222,7 +195,6 @@ class Angel(NamedTuple):
     context: Callable[[str, float], EntryContext]  # the quote checks and entry record, with the market regime added
     tokens: Dict[str, str]
     is_trade_to_trade: Callable[[str], bool]
-    breadth: Callable[[], Optional[float]]  # the share of stocks up on the day right now; None when it cannot be measured
     in_play: InPlay  # the whole market's quotes: its movers join the breakout scan, its gains feed the market checks
 
 
@@ -243,16 +215,7 @@ def start_angel(settings, sessions, universe, notify) -> Optional[Angel]:
     in_play = InPlay(lambda: stream.api, tokens, universe, stream.add)
     in_play.start()
 
-    def breadth() -> Optional[float]:
-        """The whole market's share of rising stocks (in-play scan); while that is stale, the list's (the regime's)."""
-        whole = in_play.breadth()
-        if whole is not None:
-            return whole
-        now = regime.current()
-        share = now.facts.get("breadth") if now else None
-        return float(share) if isinstance(share, (int, float)) else None
-
-    return Angel(stream, no_trade_to_trade(context, is_trade_to_trade), tokens, is_trade_to_trade, breadth, in_play)
+    return Angel(stream, no_trade_to_trade(context, is_trade_to_trade), tokens, is_trade_to_trade, in_play)
 
 
 def swing_candidates(sessions, days: int = 10) -> Set[str]:

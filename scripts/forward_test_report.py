@@ -31,7 +31,7 @@ from src.data.india import IST  # noqa: E402
 from src.data.price_history import load_index_close  # noqa: E402
 from src.engine.costs import india_delivery_fees, intraday_fees, net_return  # noqa: E402
 from src.research.significance import units_needed  # noqa: E402
-from src.versions import CALLS_VERSION, GAPONLY_VERSION, INTRADAY_VERSION, NEWS_VERSION, STRATEGY_VERSION  # noqa: E402
+from src.versions import GAPONLY_VERSION, INTRADAY_VERSION, NEWS_VERSION, STRATEGY_VERSION  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 FREEZE = "2026-12-30"  # first full session with the right previous close (STRATEGY.md, 2026-12-29); was 2026-12-21
@@ -54,7 +54,6 @@ ACCOUNTS = {
     "orb": Account("intraday.db", INTRADAY_VERSION, 0.0025, None, "", True),
     "gaponly": Account("gaponly.db", GAPONLY_VERSION, 0.0025, None, "", True),
     "news": Account("news.db", NEWS_VERSION, 0.0025, None, "", True),
-    "calls": Account("broker_calls.db", CALLS_VERSION, 0.0025, None, "", True),
     "swing": Account("trading.db", STRATEGY_VERSION, 0.03, 0.081, "10-year live-configuration backtest", False, "2026-12-09"),
 }
 

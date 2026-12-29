@@ -2023,3 +2023,8 @@ At least 6 of gap-only's 9 entries from 12-21 to 12-24 were not gaps; 11 ORB and
 reopened when it closes or is silent for two minutes, a bar cut in half is not saved, and a session with missing bars takes them from
 the archive (or the stock from Yahoo). /market's breadth had the same fault. The intraday forward tests restart on 2026-12-30;
 earlier trades are history only. Older results that used those mornings (12-16 to 12-29) should not be used as evidence.
+
+## Broker-calls paper account removed (2026-12-29, the owner's decision)
+`src/intraday/calls.py`, its /calls commands, reports and tests are gone. Final record on Rs 30,000: 37 closed trades (last 2026-12-10), 10
+winners, net Rs -1,174 after Rs 398 of fees. `broker_calls.db` is kept as history. The broker's calls themselves (/research_start) stay:
+swing reads them for candidates, its filings check and the house exit, and ORB notes them on its signals.
